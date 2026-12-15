@@ -112,7 +112,7 @@ public class InsiderCaptureScheduler {
                 pit.newRows(), deals, pit.newestFilingDate(), ms);
 
         if (pit.filingsInFeed() == 0) {
-            log.warn("Insider capture: the PIT filing index returned nothing. Every pulse "
+            log.error("Insider capture: the PIT filing index returned nothing. Every pulse "
                     + "verdict will read as 'no filings', which is indistinguishable from "
                     + "'no insider traded' — check the feed before trusting a NEUTRAL.");
         }

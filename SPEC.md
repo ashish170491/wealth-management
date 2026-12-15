@@ -815,6 +815,8 @@ Email is a first-class surface (§21 governs its language); the dashboard (§27)
 | Multibagger screening | 09:00 SAT | `MultibaggerReportService` | §12.5 |
 | Deep research / AI discovery / universe expansion | on demand (`GET /api/research/*`) | `StockResearchController` | §12.1–12.2 |
 
+**FII/DII figures are NSE's or they are absent (2026-12-15, B-192).** A report shows a day's flows only when NSE published them for that date with both FII and DII present. Otherwise it says "not available": no estimate, no mood, no alert and no AI comment. A multi-day trend is shown only when every day of its window is on record, with the number of days held stated when it is not.
+
 **Historical senders with no caller.** `EmailNotificationService` still carries intraday-era trade-alert, EOD-summary, stop-loss-hit and target-achieved templates. Nothing calls them; `sendHtmlEmail` is the only live entry point. Listed here so nobody re-wires them — doing so would be a §19 violation, not a restoration.
 
 ---

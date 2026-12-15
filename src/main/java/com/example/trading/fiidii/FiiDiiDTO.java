@@ -113,13 +113,14 @@ public class FiiDiiDTO {
         private LocalDate reportDate;
         private LocalDate dataDate;     // Previous trading day
         
-        // Overall market activity
+        // Overall market activity; null when NSE's figures are not available (B-192)
         private DailyActivity dailyActivity;
         
         // Trend analysis (last 5 days)
         private List<DailyActivity> recentTrend;
-        private double fii5DayNetFlow;
-        private double dii5DayNetFlow;
+        private Double fii5DayNetFlow;  // null unless every day of the window is on record (B-192)
+        private Double dii5DayNetFlow;
+        private int trendDaysOnRecord;
         private String trendDirection;  // FII accumulating/distributing
         
         // Sector-wise breakdown
@@ -170,16 +171,16 @@ public class FiiDiiDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class HistoricalTrend {
-        private int days;
-        private double totalFiiNet;
-        private double totalDiiNet;
-        private double avgDailyFiiNet;
-        private double avgDailyDiiNet;
+        private int days;               // days actually on record
+        private Double totalFiiNet;     // these four are null when days are missing (B-192)
+        private Double totalDiiNet;
+        private Double avgDailyFiiNet;
+        private Double avgDailyDiiNet;
         private int fiiBuyingDays;
         private int fiiSellingDays;
         private int diiBuyingDays;
         private int diiSellingDays;
-        private String fiiTrend;        // ACCUMULATING, DISTRIBUTING, NEUTRAL
-        private String diiTrend;        // ACCUMULATING, DISTRIBUTING, NEUTRAL
+        private String fiiTrend;        // ACCUMULATING, DISTRIBUTING, NEUTRAL, UNKNOWN
+        private String diiTrend;        // ACCUMULATING, DISTRIBUTING, NEUTRAL, UNKNOWN
     }
 }

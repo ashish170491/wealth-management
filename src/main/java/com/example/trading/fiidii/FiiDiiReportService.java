@@ -41,7 +41,7 @@ public class FiiDiiReportService {
 
         // Fetch historical trend
         List<DailyActivity> recentTrend = dataService.fetchHistoricalData(config.getTrendAnalysisDays());
-        HistoricalTrend trend = sectorAnalysisService.analyzeHistoricalTrend(config.getTrendAnalysisDays());
+        HistoricalTrend trend = sectorAnalysisService.analyzeHistoricalTrend(recentTrend, config.getTrendAnalysisDays());
 
         // Analyze sector flows
         List<SectorFlow> sectorFlows = sectorAnalysisService.analyzeSectorFlows(dataDate);
@@ -68,6 +68,7 @@ public class FiiDiiReportService {
                 .recentTrend(recentTrend)
                 .fii5DayNetFlow(trend.getTotalFiiNet())
                 .dii5DayNetFlow(trend.getTotalDiiNet())
+                .trendDaysOnRecord(trend.getDays())
                 .trendDirection(trend.getFiiTrend())
                 .sectorFlows(sectorFlows)
                 .sectorsWithInflow(sectorFlows.stream()
@@ -81,28 +82,31 @@ public class FiiDiiReportService {
                 .significantDeals(significantDeals)
                 .fiiDeals(fiiDeals)
                 .diiDeals(diiDeals)
-                .heavyFiiSelling(dailyActivity.getFiiNetValue() < -config.getHeavySellingThreshold())
-                .heavyFiiBuying(dailyActivity.getFiiNetValue() > config.getHeavyBuyingThreshold())
+                .heavyFiiSelling(dailyActivity != null && dailyActivity.getFiiNetValue() < -config.getHeavySellingThreshold())
+                .heavyFiiBuying(dailyActivity != null && dailyActivity.getFiiNetValue() > config.getHeavyBuyingThreshold())
                 .build();
 
         // Generate alerts and insights
         report.setAlerts(sectorAnalysisService.generateAlerts(dailyActivity, trend));
         report.setTradingInsights(sectorAnalysisService.generateTradingInsights(report));
 
-        // Enrich with AI analysis
-        if (aiService.isAvailable()) {
+        // Enrich with AI analysis - never without real figures to analyse (B-192)
+        if (dailyActivity != null && aiService.isAvailable()) {
             try {
                 String context = String.format(
                     "FII/DII Activity Report for Indian Markets:\n" +
                     "FII Net: %.0f Cr (%s), DII Net: %.0f Cr (%s)\n" +
-                    "5-day FII trend: %s, 5-day FII net flow: %.0f Cr, 5-day DII net flow: %.0f Cr\n" +
+                    "%s\n" +
                     "Sectors with institutional inflow: %s\n" +
                     "Sectors with institutional outflow: %s\n" +
                     "Significant deals count: %d\n\n" +
                     "Analyze the institutional flow pattern and provide actionable insights for today's trading.",
                     dailyActivity.getFiiNetValue(), dailyActivity.getFiiNetValue() >= 0 ? "buying" : "selling",
                     dailyActivity.getDiiNetValue(), dailyActivity.getDiiNetValue() >= 0 ? "buying" : "selling",
-                    report.getTrendDirection(), report.getFii5DayNetFlow(), report.getDii5DayNetFlow(),
+                    report.getFii5DayNetFlow() == null || report.getDii5DayNetFlow() == null
+                            ? "5-day trend: not available, do not infer one"
+                            : String.format("5-day FII trend: %s, 5-day FII net flow: %.0f Cr, 5-day DII net flow: %.0f Cr",
+                                    report.getTrendDirection(), report.getFii5DayNetFlow(), report.getDii5DayNetFlow()),
                     report.getSectorsWithInflow(),
                     report.getSectorsWithOutflow(),
                     report.getSignificantDeals() != null ? report.getSignificantDeals().size() : 0
@@ -119,8 +123,12 @@ public class FiiDiiReportService {
             }
         }
 
-        log.info("FII/DII report generated: FII Net={}, DII Net={}, Sectors analyzed={}",
-                dailyActivity.getFiiNetValue(), dailyActivity.getDiiNetValue(), sectorFlows.size());
+        if (dailyActivity == null) {
+            log.warn("FII/DII report generated for {} without figures: NSE's are not available", dataDate);
+        } else {
+            log.info("FII/DII report generated: FII Net={}, DII Net={}, Sectors analyzed={}",
+                    dailyActivity.getFiiNetValue(), dailyActivity.getDiiNetValue(), sectorFlows.size());
+        }
 
         return report;
     }
@@ -148,8 +156,12 @@ public class FiiDiiReportService {
     /**
      * Build email subject based on market sentiment.
      */
-    private String buildEmailSubject(FiiDiiReport report) {
+    String buildEmailSubject(FiiDiiReport report) {
         DailyActivity daily = report.getDailyActivity();
+        if (daily == null) {
+            return String.format("⚪ FII/DII Report %s | Figures not available from NSE",
+                    report.getDataDate().format(DATE_FORMAT));
+        }
         String sentiment = daily.getOverallSentiment();
         
         String emoji;
@@ -171,7 +183,7 @@ public class FiiDiiReportService {
     /**
      * Build comprehensive email body.
      */
-    private String buildEmailBody(FiiDiiReport report) {
+    String buildEmailBody(FiiDiiReport report) {
         StringBuilder sb = new StringBuilder();
         DailyActivity daily = report.getDailyActivity();
 
@@ -193,74 +205,26 @@ public class FiiDiiReportService {
         }
 
         // Daily Summary
-        sb.append("<h2 style='color: #2196F3;'>📈 Daily Summary</h2>");
-        sb.append("<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>");
-        sb.append("<tr style='background-color: #f5f5f5;'>");
-        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: left;'>Category</th>");
-        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Buy (₹ Cr)</th>");
-        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Sell (₹ Cr)</th>");
-        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Net (₹ Cr)</th>");
-        sb.append("</tr>");
+        if (daily == null) {
+            sb.append("<div style='background-color: #F5F5F5; border-left: 4px solid #9E9E9E; padding: 15px; margin: 15px 0;'>");
+            sb.append("<strong>Not available.</strong> NSE's FII/DII figures for ")
+                    .append(report.getDataDate().format(DATE_FORMAT))
+                    .append(" could not be read. Either the market was closed that day or NSE's feed did not answer. ")
+                    .append("No estimate is shown in their place.</div>");
+        } else {
+            appendDailySummary(sb, daily);
+        }
 
-        // FII Row
-        String fiiColor = daily.getFiiNetValue() >= 0 ? "#4CAF50" : "#F44336";
-        sb.append("<tr>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>FII (Foreign)</strong></td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiBuyValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiSellValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(fiiColor).append("; font-weight: bold;'>");
-        sb.append(formatNetValue(daily.getFiiNetValue())).append("</td>");
-        sb.append("</tr>");
-
-        // DII Row
-        String diiColor = daily.getDiiNetValue() >= 0 ? "#4CAF50" : "#F44336";
-        sb.append("<tr style='background-color: #f9f9f9;'>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>DII (Domestic)</strong></td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getDiiBuyValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getDiiSellValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(diiColor).append("; font-weight: bold;'>");
-        sb.append(formatNetValue(daily.getDiiNetValue())).append("</td>");
-        sb.append("</tr>");
-
-        // Total Row
-        double totalNet = daily.getFiiNetValue() + daily.getDiiNetValue();
-        String totalColor = totalNet >= 0 ? "#4CAF50" : "#F44336";
-        sb.append("<tr style='background-color: #e3f2fd;'>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>TOTAL</strong></td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiBuyValue() + daily.getDiiBuyValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiSellValue() + daily.getDiiSellValue())).append("</td>");
-        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(totalColor).append("; font-weight: bold;'>");
-        sb.append(formatNetValue(totalNet)).append("</td>");
-        sb.append("</tr>");
-        sb.append("</table>");
-
-        // Market Sentiment
-        sb.append("<div style='background-color: ").append(getSentimentBgColor(daily.getOverallSentiment()));
-        sb.append("; padding: 15px; border-radius: 5px; margin-bottom: 20px;'>");
-        sb.append("<strong>Market Sentiment: </strong>").append(formatSentiment(daily.getOverallSentiment()));
-        sb.append("</div>");
-
-        // 5-Day Trend
-        sb.append("<h2 style='color: #2196F3;'>📊 5-Day Trend</h2>");
-        sb.append("<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>");
-        sb.append("<tr style='background-color: #f5f5f5;'>");
-        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>Metric</th>");
-        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>FII</th>");
-        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>DII</th>");
-        sb.append("</tr>");
-        sb.append("<tr>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd;'>5-Day Net Flow</td>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center; color: ").append(report.getFii5DayNetFlow() >= 0 ? "#4CAF50" : "#F44336").append(";'>");
-        sb.append(formatNetValue(report.getFii5DayNetFlow())).append("</td>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center; color: ").append(report.getDii5DayNetFlow() >= 0 ? "#4CAF50" : "#F44336").append(";'>");
-        sb.append(formatNetValue(report.getDii5DayNetFlow())).append("</td>");
-        sb.append("</tr>");
-        sb.append("<tr style='background-color: #f9f9f9;'>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd;'>Trend</td>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center;'>").append(report.getTrendDirection()).append("</td>");
-        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center;'>-</td>");
-        sb.append("</tr>");
-        sb.append("</table>");
+        // Trend
+        int trendDays = config.getTrendAnalysisDays();
+        sb.append("<h2 style='color: #2196F3;'>📊 ").append(trendDays).append("-Day Trend</h2>");
+        if (report.getFii5DayNetFlow() == null || report.getDii5DayNetFlow() == null) {
+            sb.append("<p style='color: #666;'>Not available: ").append(report.getTrendDaysOnRecord())
+                    .append(" of ").append(trendDays).append(" days on record. NSE publishes only its latest day, ")
+                    .append("and this app does not keep earlier days yet.</p>");
+        } else {
+            appendTrendTable(sb, report);
+        }
 
         // Sector-wise Flows
         if (report.getSectorFlows() != null && !report.getSectorFlows().isEmpty()) {
@@ -355,6 +319,78 @@ public class FiiDiiReportService {
         sb.append("</body></html>");
 
         return sb.toString();
+    }
+
+    private void appendDailySummary(StringBuilder sb, DailyActivity daily) {
+        sb.append("<h2 style='color: #2196F3;'>📈 Daily Summary</h2>");
+        sb.append("<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>");
+        sb.append("<tr style='background-color: #f5f5f5;'>");
+        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: left;'>Category</th>");
+        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Buy (₹ Cr)</th>");
+        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Sell (₹ Cr)</th>");
+        sb.append("<th style='padding: 10px; border: 1px solid #ddd; text-align: right;'>Net (₹ Cr)</th>");
+        sb.append("</tr>");
+
+        // FII Row
+        String fiiColor = daily.getFiiNetValue() >= 0 ? "#4CAF50" : "#F44336";
+        sb.append("<tr>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>FII (Foreign)</strong></td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiBuyValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiSellValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(fiiColor).append("; font-weight: bold;'>");
+        sb.append(formatNetValue(daily.getFiiNetValue())).append("</td>");
+        sb.append("</tr>");
+
+        // DII Row
+        String diiColor = daily.getDiiNetValue() >= 0 ? "#4CAF50" : "#F44336";
+        sb.append("<tr style='background-color: #f9f9f9;'>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>DII (Domestic)</strong></td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getDiiBuyValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getDiiSellValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(diiColor).append("; font-weight: bold;'>");
+        sb.append(formatNetValue(daily.getDiiNetValue())).append("</td>");
+        sb.append("</tr>");
+
+        // Total Row
+        double totalNet = daily.getFiiNetValue() + daily.getDiiNetValue();
+        String totalColor = totalNet >= 0 ? "#4CAF50" : "#F44336";
+        sb.append("<tr style='background-color: #e3f2fd;'>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd;'><strong>TOTAL</strong></td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiBuyValue() + daily.getDiiBuyValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right;'>").append(formatNumber(daily.getFiiSellValue() + daily.getDiiSellValue())).append("</td>");
+        sb.append("<td style='padding: 10px; border: 1px solid #ddd; text-align: right; color: ").append(totalColor).append("; font-weight: bold;'>");
+        sb.append(formatNetValue(totalNet)).append("</td>");
+        sb.append("</tr>");
+        sb.append("</table>");
+
+        // Market Sentiment
+        sb.append("<div style='background-color: ").append(getSentimentBgColor(daily.getOverallSentiment()));
+        sb.append("; padding: 15px; border-radius: 5px; margin-bottom: 20px;'>");
+        sb.append("<strong>Market Sentiment: </strong>").append(formatSentiment(daily.getOverallSentiment()));
+        sb.append("</div>");
+    }
+
+    /** Only called when every day of the window is on record. */
+    private void appendTrendTable(StringBuilder sb, FiiDiiReport report) {
+        sb.append("<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>");
+        sb.append("<tr style='background-color: #f5f5f5;'>");
+        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>Metric</th>");
+        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>FII</th>");
+        sb.append("<th style='padding: 8px; border: 1px solid #ddd;'>DII</th>");
+        sb.append("</tr>");
+        sb.append("<tr>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd;'>5-Day Net Flow</td>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center; color: ").append(report.getFii5DayNetFlow() >= 0 ? "#4CAF50" : "#F44336").append(";'>");
+        sb.append(formatNetValue(report.getFii5DayNetFlow())).append("</td>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center; color: ").append(report.getDii5DayNetFlow() >= 0 ? "#4CAF50" : "#F44336").append(";'>");
+        sb.append(formatNetValue(report.getDii5DayNetFlow())).append("</td>");
+        sb.append("</tr>");
+        sb.append("<tr style='background-color: #f9f9f9;'>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd;'>Trend</td>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center;'>").append(report.getTrendDirection()).append("</td>");
+        sb.append("<td style='padding: 8px; border: 1px solid #ddd; text-align: center;'>-</td>");
+        sb.append("</tr>");
+        sb.append("</table>");
     }
 
     private String formatNumber(double value) {

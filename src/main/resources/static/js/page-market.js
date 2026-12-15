@@ -27,6 +27,10 @@ function notScannedYet(what, schedule) {
 // ------------------------------------------------------------------ FII/DII
 
 function fiiDiiPanel(s) {
+  // NSE did not give the figures: say so, and never present it as "not run yet" (B-192).
+  if (s && s.unavailableReason) {
+    return empty('Institutional flows are not available', s.unavailableReason);
+  }
   // The endpoint returns a bare {status: "No data available..."} before the 10:00 job.
   if (!s || (missing(s.fiiNet) && missing(s.diiNet))) {
     return notScannedYet('The institutional-flows report',

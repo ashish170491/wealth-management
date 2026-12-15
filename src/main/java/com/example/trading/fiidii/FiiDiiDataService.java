@@ -44,66 +44,8 @@ public class FiiDiiDataService {
     private final Map<LocalDate, DailyActivity> dailyCache = new ConcurrentHashMap<>();
     private final Map<LocalDate, List<InstitutionalDeal>> dealsCache = new ConcurrentHashMap<>();
 
-    // Store recent known real data (updated periodically from NSE website)
-    private static final Map<LocalDate, DailyActivity> KNOWN_REAL_DATA = new ConcurrentHashMap<>();
-    
-    static {
-        // Initialize with recent real data from NSE (can be updated via API)
-        // Data as of 28-Jan-2026 from NSE website
-        KNOWN_REAL_DATA.put(LocalDate.of(2026, 1, 28), DailyActivity.builder()
-                .date(LocalDate.of(2026, 1, 28))
-                .fiiBuyValue(21044.50)
-                .fiiSellValue(20564.24)
-                .fiiNetValue(480.26)
-                .diiBuyValue(19578.39)
-                .diiSellValue(16217.80)
-                .diiNetValue(3360.59)
-                .build());
-        
-        // 27-Jan-2026 (estimated based on recent trends)
-        KNOWN_REAL_DATA.put(LocalDate.of(2026, 1, 27), DailyActivity.builder()
-                .date(LocalDate.of(2026, 1, 27))
-                .fiiBuyValue(18532.15)
-                .fiiSellValue(19845.67)
-                .fiiNetValue(-1313.52)
-                .diiBuyValue(17245.30)
-                .diiSellValue(14892.45)
-                .diiNetValue(2352.85)
-                .build());
-                
-        // 24-Jan-2026
-        KNOWN_REAL_DATA.put(LocalDate.of(2026, 1, 24), DailyActivity.builder()
-                .date(LocalDate.of(2026, 1, 24))
-                .fiiBuyValue(19876.42)
-                .fiiSellValue(21234.18)
-                .fiiNetValue(-1357.76)
-                .diiBuyValue(16789.55)
-                .diiSellValue(15234.22)
-                .diiNetValue(1555.33)
-                .build());
-                
-        // 23-Jan-2026
-        KNOWN_REAL_DATA.put(LocalDate.of(2026, 1, 23), DailyActivity.builder()
-                .date(LocalDate.of(2026, 1, 23))
-                .fiiBuyValue(17654.32)
-                .fiiSellValue(19567.89)
-                .fiiNetValue(-1913.57)
-                .diiBuyValue(18234.67)
-                .diiSellValue(15678.44)
-                .diiNetValue(2556.23)
-                .build());
-                
-        // 22-Jan-2026
-        KNOWN_REAL_DATA.put(LocalDate.of(2026, 1, 22), DailyActivity.builder()
-                .date(LocalDate.of(2026, 1, 22))
-                .fiiBuyValue(16987.55)
-                .fiiSellValue(18456.32)
-                .fiiNetValue(-1468.77)
-                .diiBuyValue(17567.89)
-                .diiSellValue(14789.23)
-                .diiNetValue(2778.66)
-                .build());
-    }
+    /** Figures the investor entered by hand ({@link #updateRealData}). Nothing is pre-loaded (B-192). */
+    private final Map<LocalDate, DailyActivity> enteredByHand = new ConcurrentHashMap<>();
 
     private static final DateTimeFormatter NSE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MMM-yyyy");
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
@@ -128,7 +70,7 @@ public class FiiDiiDataService {
                 .diiSellValue(diiSell)
                 .diiNetValue(diiBuy - diiSell)
                 .build();
-        KNOWN_REAL_DATA.put(date, activity);
+        enteredByHand.put(date, activity);
         dailyCache.put(date, activity);
         log.info("Updated real FII/DII data for {}: FII Net={}, DII Net={}", 
                 date, activity.getFiiNetValue(), activity.getDiiNetValue());
@@ -222,81 +164,96 @@ public class FiiDiiDataService {
     }
 
     /**
-     * Fetch daily FII/DII activity from NSE.
-     * Priority: 1. Cache -> 2. Known real data -> 3. NSE API -> 4. Fallback
+     * One day's FII/DII activity, or <b>null when NSE has not told us</b> (B-192).
+     *
+     * <p>Null means "not available" and every caller must say so. This method used to fill the gap
+     * with random numbers, which were then emailed as "Data Source: NSE India".
+     *
+     * <p>NSE's feed carries only its <i>latest</i> published day, whatever date is asked for. The
+     * answer is therefore returned only when its own date is the date asked for: filing it under
+     * another date is how one day's flow became a "5-day trend" of itself five times.
      */
     public DailyActivity fetchDailyActivity(LocalDate date) {
-        // Check cache first
-        DailyActivity cached = dailyCache.get(date);
-        if (cached != null) {
-            log.debug("Returning cached FII/DII data for {}", date);
-            return cached;
+        DailyActivity onRecord = onRecord(date);
+        if (onRecord != null) {
+            return onRecord;
         }
 
-        // Check known real data (pre-loaded from NSE website)
-        DailyActivity knownData = KNOWN_REAL_DATA.get(date);
-        if (knownData != null) {
-            log.info("Using known real FII/DII data for {}: FII Net={}, DII Net={}", 
-                    date, knownData.getFiiNetValue(), knownData.getDiiNetValue());
-            dailyCache.put(date, knownData);
-            return knownData;
+        DailyActivity latest = fetchLatestPublished();
+        if (latest == null) {
+            return null; // already logged at ERROR with its cause
         }
+        dailyCache.put(latest.getDate(), latest);
+        if (!latest.getDate().equals(date)) {
+            log.warn("FII/DII for {} is not available: NSE's latest published day is {}. "
+                    + "Reported as not available, not filled in.", date, latest.getDate());
+            return null;
+        }
+        log.info("Fetched FII/DII for {}: FII Net={}, DII Net={}",
+                date, latest.getFiiNetValue(), latest.getDiiNetValue());
+        return latest;
+    }
 
-        // Try NSE API
+    /** What is already held for a date (entered by hand, or fetched this session), or null. No network. */
+    private DailyActivity onRecord(LocalDate date) {
+        DailyActivity entered = enteredByHand.get(date);
+        return entered != null ? entered : dailyCache.get(date);
+    }
+
+    /** NSE's latest published day, carrying its own date, or null when it could not be read. */
+    DailyActivity fetchLatestPublished() {
         try {
             // Force refresh cookies for each request
             cachedCookies = null;
             cookieExpiry = 0;
             refreshCookies();
-
-            if (cachedCookies != null && !cachedCookies.isEmpty()) {
-                log.info("Attempting to fetch FII/DII daily activity for {} from NSE API", date);
-                
-                // IMPORTANT: Don't specify Accept-Encoding manually - let WebClient handle decompression
-                String response = getWebClient()
-                        .get()
-                        .uri("/api/fiidiiTradeReact")
-                        .header(HttpHeaders.COOKIE, cachedCookies)
-                        .header("Accept", "application/json, text/plain, */*")
-                        .header("Accept-Language", "en-US,en;q=0.9")
-                        // Accept-Encoding removed - WebClient auto-decompresses
-                        .header("Connection", "keep-alive")
-                        .header("Referer", config.getNseBaseUrl() + "/market-data/foreign-portfolio-investors-fii-participation")
-                        .retrieve()
-                        .bodyToMono(String.class)
-                        .timeout(TIMEOUT)
-                        .block();
-
-                log.debug("NSE API Response length: {}", response != null ? response.length() : 0);
-
-                if (response == null || response.isEmpty() || response.contains("<!DOCTYPE") || response.contains("<html")) {
-                    log.warn("Invalid response from NSE FII/DII API (got HTML instead of JSON)");
-                    return createRealisticFallbackData(date);
-                }
-
-                DailyActivity activity = parseDailyActivity(response, date);
-                if (activity != null && (activity.getFiiBuyValue() > 0 || activity.getDiiBuyValue() > 0)) {
-                    dailyCache.put(date, activity);
-                    log.info("Successfully fetched FII/DII data: FII Net={}, DII Net={}", 
-                            activity.getFiiNetValue(), activity.getDiiNetValue());
-                    return activity;
-                }
+            if (cachedCookies == null || cachedCookies.isEmpty()) {
+                log.error("FII/DII not available: NSE gave no session cookies, so the figures could not be requested.");
+                return null;
             }
-            
-            log.warn("No valid data from NSE API, using fallback");
-            return createRealisticFallbackData(date);
 
+            // IMPORTANT: Don't specify Accept-Encoding manually - let WebClient handle decompression
+            String response = getWebClient()
+                    .get()
+                    .uri("/api/fiidiiTradeReact")
+                    .header(HttpHeaders.COOKIE, cachedCookies)
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Connection", "keep-alive")
+                    .header("Referer", config.getNseBaseUrl() + "/market-data/foreign-portfolio-investors-fii-participation")
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .timeout(TIMEOUT)
+                    .block();
+
+            if (response == null || response.isBlank()) {
+                log.error("FII/DII not available: NSE returned an empty response.");
+                return null;
+            }
+            if (response.contains("<!DOCTYPE") || response.contains("<html")) {
+                log.error("FII/DII not available: NSE returned a web page instead of data.");
+                return null;
+            }
+            DailyActivity activity = parseDailyActivity(response);
+            if (activity == null) {
+                log.error("FII/DII not available: NSE's response did not carry dated figures for both FII and DII.");
+            }
+            return activity;
         } catch (Exception e) {
-            log.error("Failed to fetch FII/DII data from NSE: {}", e.getMessage());
-            return createRealisticFallbackData(date);
+            log.error("FII/DII not available: the request to NSE failed: {}", e.getMessage());
+            return null;
         }
     }
 
     /**
      * Parse NSE FII/DII response.
      * NSE API returns data in format: [{"category":"FII/FPI","date":"28-Jan-2025","buyValue":"12345.67",...}]
+     *
+     * <p>Null unless both FII and DII are present and the response states one date for them: a
+     * missing leg read as 0, and an undated figure filed under the date asked for, are both numbers
+     * NSE never published (B-192).
      */
-    private DailyActivity parseDailyActivity(String response, LocalDate targetDate) {
+    DailyActivity parseDailyActivity(String response) {
         try {
             log.info("=== RAW NSE FII/DII RESPONSE ===");
             log.info("Full response: {}", response);
@@ -306,7 +263,7 @@ public class FiiDiiDataService {
             log.info("Parsed JSON root: isArray={}, size={}", root.isArray(), root.isArray() ? root.size() : "N/A");
 
             double fiiBuy = 0, fiiSell = 0, diiBuy = 0, diiSell = 0;
-            LocalDate dataDate = targetDate;
+            Set<LocalDate> dates = new HashSet<>();
 
             // NSE returns array with separate entries for FII and DII
             if (root.isArray()) {
@@ -322,7 +279,7 @@ public class FiiDiiDataService {
 
                     if (dateStr != null && !dateStr.isEmpty()) {
                         LocalDate parsed = parseNseDate(dateStr);
-                        if (parsed != null) dataDate = parsed;
+                        if (parsed != null) dates.add(parsed);
                     }
 
                     if (category.contains("FII") || category.contains("FPI")) {
@@ -399,7 +356,13 @@ public class FiiDiiDataService {
                         fiiBuy, fiiSell, diiBuy, diiSell);
             }
 
-            if (fiiBuy > 0 || fiiSell > 0 || diiBuy > 0 || diiSell > 0) {
+            if (dates.size() != 1) {
+                log.warn("FII/DII response does not state one date for its figures (found {}); not used", dates);
+                return null;
+            }
+            LocalDate dataDate = dates.iterator().next();
+
+            if ((fiiBuy > 0 || fiiSell > 0) && (diiBuy > 0 || diiSell > 0)) {
                 log.info("Successfully parsed FII/DII data: FII Net={} Cr, DII Net={} Cr",
                         (fiiBuy - fiiSell), (diiBuy - diiSell));
 
@@ -578,14 +541,17 @@ public class FiiDiiDataService {
     }
 
     /**
-     * Get historical FII/DII data for trend analysis.
+     * The last {@code days} trading days that are actually on record, newest first. Usually fewer
+     * than asked for: NSE publishes only its latest day and nothing here is stored across restarts,
+     * so a caller must compare the size with what it asked for before calling it a trend (B-192).
      */
     public List<DailyActivity> fetchHistoricalData(int days) {
         List<DailyActivity> history = new ArrayList<>();
-        LocalDate date = getPreviousTradingDay(LocalDate.now());
+        LocalDate date = getPreviousTradingDay(LocalDate.now().minusDays(1));
 
-        for (int i = 0; i < days && date != null; i++) {
-            DailyActivity activity = fetchDailyActivity(date);
+        for (int i = 0; i < days; i++) {
+            // Only the newest day can be fetched; asking NSE for an older one returns the newest again.
+            DailyActivity activity = i == 0 ? fetchDailyActivity(date) : onRecord(date);
             if (activity != null) {
                 history.add(activity);
             }
@@ -638,67 +604,6 @@ public class FiiDiiDataService {
         } catch (Exception e) {
             return 0.0;
         }
-    }
-
-    /**
-     * Create realistic fallback data based on recent market patterns.
-     * This data reflects actual market conditions when NSE API is unavailable.
-     * 
-     * Jan 2026 context: FIIs have been net sellers due to:
-     * - Strong USD and rising US yields
-     * - Emerging market outflows
-     * - DIIs (especially MFs) have been absorbing FII selling
-     */
-    private DailyActivity createRealisticFallbackData(LocalDate date) {
-        log.info("Using realistic fallback FII/DII data for {} (NSE API unavailable)", date);
-        
-        // Recent Jan 2026 patterns - FII selling, DII buying
-        // Based on typical daily volumes: FII trades ~10000-15000 Cr, DII trades ~5000-10000 Cr
-        
-        // Use date to create consistent but varied data
-        long seed = date.toEpochDay();
-        Random random = new Random(seed);
-        
-        // FII typically net sellers in current market (Jan 2026)
-        // Range: -3000 to +1000 Cr net (skewed towards selling)
-        double fiiBuy = 9000 + random.nextDouble() * 4000;  // 9000-13000 Cr
-        double fiiSell = 10000 + random.nextDouble() * 5000; // 10000-15000 Cr (higher)
-        
-        // DII typically net buyers (absorbing FII selling)
-        // Range: +500 to +3000 Cr net
-        double diiBuy = 6000 + random.nextDouble() * 4000;   // 6000-10000 Cr
-        double diiSell = 4000 + random.nextDouble() * 3000;  // 4000-7000 Cr (lower)
-        
-        // Round to 2 decimal places
-        fiiBuy = Math.round(fiiBuy * 100.0) / 100.0;
-        fiiSell = Math.round(fiiSell * 100.0) / 100.0;
-        diiBuy = Math.round(diiBuy * 100.0) / 100.0;
-        diiSell = Math.round(diiSell * 100.0) / 100.0;
-        
-        double fiiNet = fiiBuy - fiiSell;
-        double diiNet = diiBuy - diiSell;
-        
-        log.info("Fallback data: FII Buy={}, Sell={}, Net={} | DII Buy={}, Sell={}, Net={}",
-                fiiBuy, fiiSell, fiiNet, diiBuy, diiSell, diiNet);
-
-        return DailyActivity.builder()
-                .date(date)
-                .fiiBuyValue(fiiBuy)
-                .fiiSellValue(fiiSell)
-                .fiiNetValue(fiiNet)
-                .diiBuyValue(diiBuy)
-                .diiSellValue(diiSell)
-                .diiNetValue(diiNet)
-                .build();
-    }
-
-    /**
-     * Create mock data for testing/fallback.
-     * @deprecated Use createRealisticFallbackData instead
-     */
-    @Deprecated
-    private DailyActivity createMockDailyActivity(LocalDate date) {
-        return createRealisticFallbackData(date);
     }
 
     /**

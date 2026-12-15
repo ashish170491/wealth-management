@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public class NseDeliveryDataService {
 
-    private static final String ARCHIVE_BASE = "https://nsearchives.nseindia.com";
+    private static final String ARCHIVE_BASE = com.example.trading.config.NseHosts.ARCHIVE;
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final Duration TIMEOUT = Duration.ofSeconds(20);

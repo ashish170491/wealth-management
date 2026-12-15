@@ -103,7 +103,7 @@ public class IpoTrackingService {
         List<Map<String, Object>> past = nse.fetchIpoPastIssues();
         if (upcoming.isEmpty() && current.isEmpty() && past.isEmpty()) {
             // Nothing is stamped: the freshness key must go stale rather than claim a capture.
-            log.warn("IPO capture: all three NSE feeds returned nothing — leaving the table untouched "
+            log.error("IPO capture: all three NSE feeds returned nothing — leaving the table untouched "
                     + "so its freshness reads as behind, not as 'no IPOs today'.");
             return new CaptureResult(0, 0, 0, 0, 0, 0, 0, false,
                     "NSE returned nothing on all three IPO feeds; nothing was written.");
