@@ -175,14 +175,13 @@ public class FiiDiiSectorAnalysisService {
     }
 
     /**
-     * Calculate historical trend analysis.
+     * Trend over a window of days. With any day missing the answer is UNKNOWN and the totals stay
+     * null: a "5-day" figure built from one day is not a 5-day figure (B-192).
      */
-    public HistoricalTrend analyzeHistoricalTrend(int days) {
-        List<DailyActivity> history = dataService.fetchHistoricalData(days);
-        
-        if (history.isEmpty()) {
+    public HistoricalTrend analyzeHistoricalTrend(List<DailyActivity> history, int daysAsked) {
+        if (history.isEmpty() || history.size() < daysAsked) {
             return HistoricalTrend.builder()
-                    .days(0)
+                    .days(history.size())
                     .fiiTrend("UNKNOWN")
                     .diiTrend("UNKNOWN")
                     .build();
@@ -227,6 +226,10 @@ public class FiiDiiSectorAnalysisService {
     public List<String> generateTradingInsights(FiiDiiReport report) {
         List<String> insights = new ArrayList<>();
         DailyActivity daily = report.getDailyActivity();
+        if (daily == null) {
+            return insights; // nothing to read without NSE's figures (B-192)
+        }
+        Double fii5Day = report.getFii5DayNetFlow();
 
         // 1. Overall market sentiment
         String sentiment = daily.getOverallSentiment();
@@ -278,16 +281,16 @@ public class FiiDiiSectorAnalysisService {
         }
 
         // 4. Trend-based insights
-        if (report.getFii5DayNetFlow() < -10000) {
+        if (fii5Day != null && fii5Day < -10000) {
             insights.add("📊 5-DAY TREND: Persistent FII selling (>₹10,000 Cr). Market may remain under pressure.");
-        } else if (report.getFii5DayNetFlow() > 10000) {
+        } else if (fii5Day != null && fii5Day > 10000) {
             insights.add("📊 5-DAY TREND: Strong FII accumulation (>₹10,000 Cr). Bullish trend intact.");
         }
 
         // 5. Actionable recommendations
-        if (sentiment.equals("STRONG_BULLISH") && report.getFii5DayNetFlow() > 5000) {
+        if (sentiment.equals("STRONG_BULLISH") && fii5Day != null && fii5Day > 5000) {
             insights.add("💡 ACTION: Consider increasing equity exposure. Both short-term and medium-term bullish.");
-        } else if (sentiment.equals("STRONG_BEARISH") && report.getFii5DayNetFlow() < -5000) {
+        } else if (sentiment.equals("STRONG_BEARISH") && fii5Day != null && fii5Day < -5000) {
             insights.add("💡 ACTION: Consider reducing positions and keeping higher cash. Risk-off mode advised.");
         }
 
@@ -299,6 +302,9 @@ public class FiiDiiSectorAnalysisService {
      */
     public List<String> generateAlerts(DailyActivity daily, HistoricalTrend trend) {
         List<String> alerts = new ArrayList<>();
+        if (daily == null) {
+            return alerts;
+        }
 
         // Heavy selling alert
         if (daily.getFiiNetValue() < -config.getHeavySellingThreshold()) {

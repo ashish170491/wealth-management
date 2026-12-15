@@ -30,7 +30,7 @@ public class NseDataService {
     private String cachedCookies;
     private long cookieExpiry;
 
-    private static final String NSE_BASE_URL = "https://www.nseindia.com";
+    private static final String NSE_BASE_URL = com.example.trading.config.NseHosts.WEB;
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
     private static final long CACHE_TTL_MS = 30 * 60 * 1000L; // 30 minutes
 
@@ -137,7 +137,7 @@ public class NseDataService {
     /** Listed insurers — NSE's financial-results feed returns nothing for them (they report under
      *  IRDAI format). Used to give a precise NA reason since NSE's industry string is unreliable. */
     private static final java.util.Set<String> KNOWN_INSURERS = java.util.Set.of(
-            "SBILIFE", "HDFCLIFE", "ICICIPRULI", "ICICIGI", "LICI", "STARHEALTH",
+            "SBILIFE", "HDFCLIFE", "ICICILIFE", "ICICIGI", "LICI", "STARHEALTH",
             "MAXFINANCIAL", "NIACL", "GICRE", "GODIGIT", "NIVABUPA", "MEDIASSIST");
 
     /**
@@ -1948,7 +1948,7 @@ public class NseDataService {
             String csv = com.example.trading.config.JvmDns.webClientBuilder()
                     .codecs(c -> c.defaultCodecs().maxInMemorySize(8 * 1024 * 1024))
                     .build().get()
-                    .uri("https://nsearchives.nseindia.com/content/equities/" + file)
+                    .uri(com.example.trading.config.NseHosts.ARCHIVE + "/content/equities/" + file)
                     .header(HttpHeaders.USER_AGENT,
                             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                     .header(HttpHeaders.REFERER, NSE_BASE_URL + "/")
@@ -1993,7 +1993,7 @@ public class NseDataService {
             String csv = com.example.trading.config.JvmDns.webClientBuilder()
                     .codecs(c -> c.defaultCodecs().maxInMemorySize(16 * 1024 * 1024))
                     .build().get()
-                    .uri("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv")
+                    .uri(com.example.trading.config.NseHosts.ARCHIVE + "/content/equities/EQUITY_L.csv")
                     .header(HttpHeaders.USER_AGENT,
                             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                     .header(HttpHeaders.REFERER, NSE_BASE_URL + "/")

@@ -554,7 +554,6 @@ stock-filter:
   # FII/DII Activity Tracking
   fiidii:
     enabled: true                           # Enable FII/DII tracking
-    nse-base-url: https://www.nseindia.com  # NSE API base URL
     heavy-selling-threshold: 3000.0         # Alert if FII selling > ₹3000 Cr
     heavy-buying-threshold: 3000.0          # Alert if FII buying > ₹3000 Cr
     significant-deal-threshold: 50.0        # Show deals > ₹50 Cr in report

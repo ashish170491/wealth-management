@@ -37,7 +37,9 @@ public class JvmDns {
 
     /** Use instead of {@code WebClient.builder()}: the same builder, resolving through the JVM. */
     public static WebClient.Builder webClientBuilder() {
-        return WebClient.builder().clientConnector(new ReactorClientHttpConnector(apply(HttpClient.create())));
+        return WebClient.builder()
+                .clientConnector(new ReactorClientHttpConnector(apply(HttpClient.create())))
+                .filter(NseHosts.redirectGuard()); // B-191: acts on NSE hosts only
     }
 
     /** Applies the same resolver to Spring's auto-configured {@code WebClient.Builder}. */

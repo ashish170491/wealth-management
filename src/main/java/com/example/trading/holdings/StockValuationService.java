@@ -521,12 +521,13 @@ public class StockValuationService {
     private WebClient getNseClient() {
         if (nseClient == null) {
             nseClient = webClientBuilder
-                .baseUrl("https://www.nseindia.com")
+                .baseUrl(com.example.trading.config.NseHosts.WEB)
+                .filter(com.example.trading.config.NseHosts.redirectGuard())
                 .defaultHeader(HttpHeaders.USER_AGENT,
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                 .defaultHeader(HttpHeaders.ACCEPT, "application/json, text/plain, */*")
                 .defaultHeader(HttpHeaders.ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-                .defaultHeader("Referer", "https://www.nseindia.com/")
+                .defaultHeader("Referer", com.example.trading.config.NseHosts.WEB + "/")
                 // Don't set Accept-Encoding - WebClient auto-decompresses
                 .build();
         }

@@ -22,9 +22,10 @@ public class FiiDiiConfig {
     private boolean enabled = true;
 
     /**
-     * NSE API base URL.
+     * NSE API base URL. Not set in application.yml on purpose: a copy there would override
+     * {@code NseHosts} and be missed the next time NSE moves (B-191).
      */
-    private String nseBaseUrl = "https://www.nseindia.com";
+    private String nseBaseUrl = com.example.trading.config.NseHosts.WEB;
 
     /**
      * Threshold for heavy FII selling alert (in Crores).
@@ -108,7 +109,7 @@ public class FiiDiiConfig {
         mapping.put("BAJAJFINSV", "NBFC");
         mapping.put("HDFCLIFE", "Insurance");
         mapping.put("SBILIFE", "Insurance");
-        mapping.put("ICICIPRULI", "Insurance");
+        mapping.put("ICICILIFE", "Insurance");
         mapping.put("ICICIGI", "Insurance");
         mapping.put("CHOLAFIN", "NBFC");
         mapping.put("SHRIRAMFIN", "NBFC");

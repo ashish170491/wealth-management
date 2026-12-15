@@ -26,6 +26,9 @@ public class FiiDiiController {
     private final FiiDiiScheduler scheduler;
     private final FiiDiiConfig config;
 
+    private static final String NOT_AVAILABLE = "NSE's FII/DII figures for this day are not available: "
+            + "the market was closed, or NSE's feed did not answer. No estimate is shown in their place.";
+
     /**
      * Get latest FII/DII report.
      * GET /api/fiidii/report
@@ -46,11 +49,15 @@ public class FiiDiiController {
      * GET /api/fiidii/daily?date=2026-01-28
      */
     @GetMapping("/daily")
-    public ResponseEntity<DailyActivity> getDailyActivity(
+    public ResponseEntity<?> getDailyActivity(
             @RequestParam(required = false) String date) {
         LocalDate targetDate = date != null ? LocalDate.parse(date) 
                 : dataService.getPreviousTradingDay(LocalDate.now().minusDays(1));
         DailyActivity activity = dataService.fetchDailyActivity(targetDate);
+        if (activity == null) {
+            return ResponseEntity.status(404).body(Map.of(
+                    "date", targetDate.toString(), "reason", NOT_AVAILABLE));
+        }
         return ResponseEntity.ok(activity);
     }
 
@@ -62,7 +69,7 @@ public class FiiDiiController {
     public ResponseEntity<Map<String, Object>> getHistoricalTrend(
             @RequestParam(defaultValue = "5") int days) {
         List<DailyActivity> history = dataService.fetchHistoricalData(days);
-        HistoricalTrend trend = sectorAnalysisService.analyzeHistoricalTrend(days);
+        HistoricalTrend trend = sectorAnalysisService.analyzeHistoricalTrend(history, days);
         
         Map<String, Object> response = new HashMap<>();
         response.put("trend", trend);
@@ -121,10 +128,14 @@ public class FiiDiiController {
         if (report != null) {
             DailyActivity daily = report.getDailyActivity();
             summary.put("dataDate", report.getDataDate());
-            summary.put("fiiNet", daily.getFiiNetValue());
-            summary.put("diiNet", daily.getDiiNetValue());
-            summary.put("totalNet", daily.getFiiNetValue() + daily.getDiiNetValue());
-            summary.put("sentiment", daily.getOverallSentiment());
+            if (daily == null) {
+                summary.put("unavailableReason", NOT_AVAILABLE);
+            } else {
+                summary.put("fiiNet", daily.getFiiNetValue());
+                summary.put("diiNet", daily.getDiiNetValue());
+                summary.put("totalNet", daily.getFiiNetValue() + daily.getDiiNetValue());
+                summary.put("sentiment", daily.getOverallSentiment());
+            }
             summary.put("fii5DayNet", report.getFii5DayNetFlow());
             summary.put("dii5DayNet", report.getDii5DayNetFlow());
             summary.put("heavyFiiSelling", report.isHeavyFiiSelling());
@@ -154,9 +165,13 @@ public class FiiDiiController {
             response.put("success", true);
             response.put("message", "FII/DII report generated and email sent");
             response.put("dataDate", report.getDataDate());
-            response.put("fiiNet", report.getDailyActivity().getFiiNetValue());
-            response.put("diiNet", report.getDailyActivity().getDiiNetValue());
-            response.put("sentiment", report.getDailyActivity().getOverallSentiment());
+            if (report.getDailyActivity() == null) {
+                response.put("unavailableReason", NOT_AVAILABLE);
+            } else {
+                response.put("fiiNet", report.getDailyActivity().getFiiNetValue());
+                response.put("diiNet", report.getDailyActivity().getDiiNetValue());
+                response.put("sentiment", report.getDailyActivity().getOverallSentiment());
+            }
             
             return ResponseEntity.ok(response);
         } catch (Exception e) {
@@ -271,7 +286,7 @@ public class FiiDiiController {
             DailyActivity activity = dataService.fetchDailyActivity(yesterday);
 
             return ResponseEntity.ok("Check logs for raw API response. Data fetched: " +
-                    activity.toString());
+                    (activity == null ? NOT_AVAILABLE : activity.toString()));
         } catch (Exception e) {
             log.error("Failed to fetch raw data: {}", e.getMessage(), e);
             return ResponseEntity.internalServerError().body("Error: " + e.getMessage());

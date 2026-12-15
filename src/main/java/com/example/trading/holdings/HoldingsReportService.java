@@ -2674,6 +2674,9 @@ public class HoldingsReportService {
                         "<div style='font-size:11px; color:#666;'>DII Net (Yesterday)</div><div style='font-size:18px; font-weight:bold; color:%s;'>%s%.0f Cr</div></div>",
                         diiColor, diiColor, fiiDii.getDiiNetValue() >= 0 ? "+" : "", fiiDii.getDiiNetValue()));
                     sb.append("</div>");
+                } else {
+                    // B-192: say so, rather than leave a gap the reader takes for "nothing happened".
+                    sb.append("<p style='color:#666;'>FII/DII figures for the last trading day are not available from NSE.</p>");
                 }
 
                 // Match sector flows to holdings

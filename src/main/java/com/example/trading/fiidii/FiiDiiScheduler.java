@@ -64,16 +64,20 @@ public class FiiDiiScheduler {
 
             if (latestReport != null) {
                 DailyActivity daily = latestReport.getDailyActivity();
-                log.info("FII/DII data fetched successfully:");
-                log.info("  - FII: Buy=₹{} Cr, Sell=₹{} Cr, Net=₹{} Cr",
-                        formatNumber(daily.getFiiBuyValue()),
-                        formatNumber(daily.getFiiSellValue()),
-                        formatNumber(daily.getFiiNetValue()));
-                log.info("  - DII: Buy=₹{} Cr, Sell=₹{} Cr, Net=₹{} Cr",
-                        formatNumber(daily.getDiiBuyValue()),
-                        formatNumber(daily.getDiiSellValue()),
-                        formatNumber(daily.getDiiNetValue()));
-                log.info("  - Sentiment: {}", daily.getOverallSentiment());
+                if (daily == null) {
+                    log.warn("FII/DII figures for {} are not available from NSE", previousTradingDay);
+                } else {
+                    log.info("FII/DII data fetched successfully:");
+                    log.info("  - FII: Buy=₹{} Cr, Sell=₹{} Cr, Net=₹{} Cr",
+                            formatNumber(daily.getFiiBuyValue()),
+                            formatNumber(daily.getFiiSellValue()),
+                            formatNumber(daily.getFiiNetValue()));
+                    log.info("  - DII: Buy=₹{} Cr, Sell=₹{} Cr, Net=₹{} Cr",
+                            formatNumber(daily.getDiiBuyValue()),
+                            formatNumber(daily.getDiiSellValue()),
+                            formatNumber(daily.getDiiNetValue()));
+                    log.info("  - Sentiment: {}", daily.getOverallSentiment());
+                }
                 log.info("  - Sectors analyzed: {}", latestReport.getSectorFlows().size());
                 log.info("  - Significant deals: {}", latestReport.getSignificantDeals().size());
                 
@@ -86,7 +90,7 @@ public class FiiDiiScheduler {
                 }
             }
 
-            log.info("FII/DII data fetch completed successfully");
+            log.info("FII/DII data fetch finished");
 
         } catch (Exception e) {
             log.error("Failed to fetch FII/DII data: {}", e.getMessage(), e);
@@ -134,10 +138,14 @@ public class FiiDiiScheduler {
             
             // Log summary
             DailyActivity daily = report.getDailyActivity();
-            log.info("FII/DII report sent: FII Net={}, DII Net={}, Sentiment={}",
-                    formatNumber(daily.getFiiNetValue()),
-                    formatNumber(daily.getDiiNetValue()),
-                    daily.getOverallSentiment());
+            if (daily == null) {
+                log.warn("FII/DII report sent without figures: NSE's are not available for {}", report.getDataDate());
+            } else {
+                log.info("FII/DII report sent: FII Net={}, DII Net={}, Sentiment={}",
+                        formatNumber(daily.getFiiNetValue()),
+                        formatNumber(daily.getDiiNetValue()),
+                        daily.getOverallSentiment());
+            }
 
             // Log top sector flows
             if (!report.getSectorFlows().isEmpty()) {
@@ -180,7 +188,7 @@ public class FiiDiiScheduler {
      * Get FII/DII summary for integration with other services.
      */
     public String getFiiDiiSummary() {
-        if (latestReport == null) {
+        if (latestReport == null || latestReport.getDailyActivity() == null) {
             return "FII/DII data not available";
         }
 

@@ -778,6 +778,8 @@ Each symbol carries a category label (`LARGE_CAP` / `MIDCAP_100` / `SMALLCAP_250
 
 **The screener screens two lists, not one** (B-053, CLAUDE.md Gotcha 57). `resolveUniverse()` unions the tier list with `MultibaggerScreenerService.SCREENING_UNIVERSE`, a second hardcoded ~90-name list, and — when `trading.universe.dynamic-expansion.enabled` is on — with symbols promoted by the expansion funnel (§30). Anything asking *"is this stock already covered?"* must union all three via `getScreeningUniverse()`; reading only the tier list is how the funnel came to "discover" a stock with five months of screening history.
 
+**Exception: a holding listed only on BSE is not screened (2026-12-15, B-195).** NSE publishes no accounts for it, so a score would rest on price alone; `holdings.nse_listed = false` records it and the screens say why.
+
 **Every active holding is screened too (2026-10-12, §55.5).** `resolveUniverse()` adds each active holding under its NSE spelling, and the small/micro-cap tier gate never drops a held stock: a holding is money already committed, not an idea, and every holdings screen reads its row. On 2026-10-10 six holdings (21% of the book) had no row in the latest run. The candidate gate still decides what is recommended.
 
 **Known coverage gap** (measured 2026-08-26). NSE lists 2,559 securities, 2,291 of them mainboard `EQ`; the curated universe of ~361 names had **never looked at 1,598 of them**. That gap is the reason the Under-Discovery lens (§12.10) found one candidate on its first run — it was pointed at the well-covered part of the market by construction. §30 exists to close it, in observation mode.
@@ -814,6 +816,8 @@ Email is a first-class surface (§21 governs its language); the dashboard (§27)
 | Rebalance prompt (quarterly) | 15:26, first FRI of Jan/Apr/Jul/Oct | `PortfolioSnapshotReportService` | §10 |
 | Multibagger screening | 09:00 SAT | `MultibaggerReportService` | §12.5 |
 | Deep research / AI discovery / universe expansion | on demand (`GET /api/research/*`) | `StockResearchController` | §12.1–12.2 |
+
+**FII/DII figures are NSE's or they are absent (2026-12-15, B-192).** A report shows a day's flows only when NSE published them for that date with both FII and DII present. Otherwise it says "not available": no estimate, no mood, no alert and no AI comment. A multi-day trend is shown only when every day of its window is on record, with the number of days held stated when it is not.
 
 **Historical senders with no caller.** `EmailNotificationService` still carries intraday-era trade-alert, EOD-summary, stop-loss-hit and target-achieved templates. Nothing calls them; `sendHtmlEmail` is the only live entry point. Listed here so nobody re-wires them — doing so would be a §19 violation, not a restoration.
 

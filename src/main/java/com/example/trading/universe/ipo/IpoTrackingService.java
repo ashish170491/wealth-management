@@ -103,7 +103,7 @@ public class IpoTrackingService {
         List<Map<String, Object>> past = nse.fetchIpoPastIssues();
         if (upcoming.isEmpty() && current.isEmpty() && past.isEmpty()) {
             // Nothing is stamped: the freshness key must go stale rather than claim a capture.
-            log.warn("IPO capture: all three NSE feeds returned nothing — leaving the table untouched "
+            log.error("IPO capture: all three NSE feeds returned nothing — leaving the table untouched "
                     + "so its freshness reads as behind, not as 'no IPOs today'.");
             return new CaptureResult(0, 0, 0, 0, 0, 0, 0, false,
                     "NSE returned nothing on all three IPO feeds; nothing was written.");
@@ -170,6 +170,13 @@ public class IpoTrackingService {
             boolean neverDetailed = e.getLotSize() == null && e.getRhpUrl() == null && e.getIssueSizeText() == null;
             if (finalDue) finalSubscription.add(e);
             else if (neverDetailed && !needDetail.contains(e.getSymbol())) detailBackfill.add(e);
+        }
+
+        if (!past.isEmpty() && pastSeen == 0) {
+            // Three years of listings cannot all be missing: NSE changed the feed (B-196, when
+            // securityType went from "EQ" to "Equity" and the run still reported success).
+            log.error("IPO capture: NSE returned {} past issues and none was recognised as a recent "
+                    + "mainboard listing - the feed's labels have probably changed.", past.size());
         }
 
         // Detail pages: the live pipeline first, then issues whose final book is now readable,
