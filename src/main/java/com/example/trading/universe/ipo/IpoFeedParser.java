@@ -71,7 +71,8 @@ public final class IpoFeedParser {
                           LocalDate issueStart, LocalDate issueEnd, LocalDate listingDate,
                           Double bandLow, Double bandHigh, Double issuePrice) {
         public boolean isMainboard() {
-            return "EQ".equalsIgnoreCase(securityType);
+            // NSE relabelled ordinary shares "EQ" -> "Equity" when it moved to nseindia.in (B-196).
+            return "EQ".equalsIgnoreCase(securityType) || "Equity".equalsIgnoreCase(securityType);
         }
     }
 

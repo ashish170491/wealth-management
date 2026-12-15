@@ -137,7 +137,7 @@ public class NseDataService {
     /** Listed insurers — NSE's financial-results feed returns nothing for them (they report under
      *  IRDAI format). Used to give a precise NA reason since NSE's industry string is unreliable. */
     private static final java.util.Set<String> KNOWN_INSURERS = java.util.Set.of(
-            "SBILIFE", "HDFCLIFE", "ICICIPRULI", "ICICIGI", "LICI", "STARHEALTH",
+            "SBILIFE", "HDFCLIFE", "ICICILIFE", "ICICIGI", "LICI", "STARHEALTH",
             "MAXFINANCIAL", "NIACL", "GICRE", "GODIGIT", "NIVABUPA", "MEDIASSIST");
 
     /**

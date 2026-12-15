@@ -109,7 +109,7 @@ public class FiiDiiConfig {
         mapping.put("BAJAJFINSV", "NBFC");
         mapping.put("HDFCLIFE", "Insurance");
         mapping.put("SBILIFE", "Insurance");
-        mapping.put("ICICIPRULI", "Insurance");
+        mapping.put("ICICILIFE", "Insurance");
         mapping.put("ICICIGI", "Insurance");
         mapping.put("CHOLAFIN", "NBFC");
         mapping.put("SHRIRAMFIN", "NBFC");

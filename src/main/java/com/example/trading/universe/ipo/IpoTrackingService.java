@@ -172,6 +172,13 @@ public class IpoTrackingService {
             else if (neverDetailed && !needDetail.contains(e.getSymbol())) detailBackfill.add(e);
         }
 
+        if (!past.isEmpty() && pastSeen == 0) {
+            // Three years of listings cannot all be missing: NSE changed the feed (B-196, when
+            // securityType went from "EQ" to "Equity" and the run still reported success).
+            log.error("IPO capture: NSE returned {} past issues and none was recognised as a recent "
+                    + "mainboard listing - the feed's labels have probably changed.", past.size());
+        }
+
         // Detail pages: the live pipeline first, then issues whose final book is now readable,
         // then a bounded slice of history so older listings acquire their structure over a few weeks.
         int details = 0;

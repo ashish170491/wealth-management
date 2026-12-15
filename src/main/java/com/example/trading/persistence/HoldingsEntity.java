@@ -26,6 +26,13 @@ public class HoldingsEntity {
     private String exchange;         // NSE
     private String isin;             // Unique identifier
 
+    /**
+     * False when NSE's own share list does not carry this company, so it is listed on BSE only
+     * and cannot be scored (B-195). Null means not checked yet. Set by the full screening.
+     */
+    @Column(name = "nse_listed")
+    private Boolean nseListed;
+
     private int quantity;
     private double averagePrice;     // Purchase average price
     private double currentPrice;     // Latest market price

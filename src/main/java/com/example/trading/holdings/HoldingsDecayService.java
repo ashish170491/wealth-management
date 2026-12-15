@@ -92,7 +92,11 @@ public class HoldingsDecayService {
     }
 
     private DecayAlert buildAlert(HoldingsEntity h, LocalDate fromDate) {
-        return buildAlert(h.getSymbol(), h.getPnlPercent(), fromDate);
+        DecayAlert alert = buildAlert(h.getSymbol(), h.getPnlPercent(), fromDate);
+        if (alert.getVerdict() == Verdict.NO_DATA && Boolean.FALSE.equals(h.getNseListed())) {
+            alert.setReason("Listed only on BSE, and NSE publishes no accounts for it, so the app does not score it");
+        }
+        return alert;
     }
 
     private DecayAlert buildAlert(String symbol, Double pnlPercent, LocalDate fromDate) {

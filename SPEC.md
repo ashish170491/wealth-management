@@ -778,6 +778,8 @@ Each symbol carries a category label (`LARGE_CAP` / `MIDCAP_100` / `SMALLCAP_250
 
 **The screener screens two lists, not one** (B-053, CLAUDE.md Gotcha 57). `resolveUniverse()` unions the tier list with `MultibaggerScreenerService.SCREENING_UNIVERSE`, a second hardcoded ~90-name list, and — when `trading.universe.dynamic-expansion.enabled` is on — with symbols promoted by the expansion funnel (§30). Anything asking *"is this stock already covered?"* must union all three via `getScreeningUniverse()`; reading only the tier list is how the funnel came to "discover" a stock with five months of screening history.
 
+**Exception: a holding listed only on BSE is not screened (2026-12-15, B-195).** NSE publishes no accounts for it, so a score would rest on price alone; `holdings.nse_listed = false` records it and the screens say why.
+
 **Every active holding is screened too (2026-10-12, §55.5).** `resolveUniverse()` adds each active holding under its NSE spelling, and the small/micro-cap tier gate never drops a held stock: a holding is money already committed, not an idea, and every holdings screen reads its row. On 2026-10-10 six holdings (21% of the book) had no row in the latest run. The candidate gate still decides what is recommended.
 
 **Known coverage gap** (measured 2026-08-26). NSE lists 2,559 securities, 2,291 of them mainboard `EQ`; the curated universe of ~361 names had **never looked at 1,598 of them**. That gap is the reason the Under-Discovery lens (§12.10) found one candidate on its first run — it was pointed at the well-covered part of the market by construction. §30 exists to close it, in observation mode.

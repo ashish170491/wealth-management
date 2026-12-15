@@ -27,7 +27,7 @@ import {
   withCount, withSummary,
 } from './ui.js';
 import { lineChart, legend, radar, COLORS } from './charts.js';
-import { compoundingPanel } from './compounding.js';
+import { compoundingPanel, BSE_ONLY } from './compounding.js';
 import { sectorStandingPanel, SECTOR_STANDING } from './sector-standing.js';
 import { valuationGapPanel, valuationGapSummary } from './valuation-gap.js';
 import { macroExposurePanel } from './macro-cells.js';
@@ -68,6 +68,11 @@ const RESEARCH = [
 ];
 
 // ------------------------------------------------------------------- header
+
+/** True when NSE's own list says this holding is not listed there (B-195). */
+function bseOnly(holding) {
+  return Boolean(holding) && holding.nseListed === false;
+}
 
 function header(holding, score) {
   const name = displaySymbol(symbol);
@@ -157,8 +162,9 @@ function scoreTrend(trend) {
   return chart ? card(chart) : empty('Nothing to chart', '');
 }
 
-function dimensionRadar(score) {
+function dimensionRadar(score, holding) {
   if (!score) {
+    if (bseOnly(holding)) return empty('Not scored: listed only on BSE', BSE_ONLY);
     return empty('This stock is not in the screening universe',
       'Only stocks the app screens get a seven-dimension score.');
   }
@@ -623,7 +629,8 @@ function resultHistoryTable(earnings) {
     + 'whether growth is self-funded, and whether it is steady. A check that could not be '
     + 'measured is shown as such and counts for nothing, either way.',
     compoundingPanel(compounding)
-      || empty('Never screened', 'This stock is not in the screening universe, so its accounts have not been read.')),
+      || (bseOnly(holding) ? empty('Not scored: listed only on BSE', BSE_ONLY)
+        : empty('Never screened', 'This stock is not in the screening universe, so its accounts have not been read.'))),
     compounding && compounding.compounding));
 
   nodes.push(withSummary(section('How does it compare with its sector?',
@@ -633,7 +640,8 @@ function resultHistoryTable(earnings) {
     + 'where it sits, by quarter, on return on capital, cash, debt and steadiness. It explains the '
     + 'check above; it never overrides it, and it changes no score.',
     sectorStandingPanel(sectorStanding)
-      || empty('Never screened', 'This stock is not in the latest screening run, so there is no sector to compare it with.')),
+      || (bseOnly(holding) ? empty('Not scored: listed only on BSE', BSE_ONLY)
+        : empty('Never screened', 'This stock is not in the latest screening run, so there is no sector to compare it with.'))),
     sectorStanding && sectorStanding.sectorStanding,
     sectorStanding && SECTOR_STANDING[sectorStanding.sectorStanding]
       ? { label: SECTOR_STANDING[sectorStanding.sectorStanding].long, type: SECTOR_STANDING[sectorStanding.sectorStanding].type }
@@ -693,7 +701,7 @@ function resultHistoryTable(earnings) {
 
   nodes.push(withCount(section('How it scores across seven dimensions',
     'The screener’s breakdown. A lopsided shape means the overall score rests on just a few dimensions. Anything the app could not measure for this stock is left out entirely rather than scored as zero — which would understate it.',
-    dimensionRadar(score),
+    dimensionRadar(score, holding),
     factors(score)),
     // Dimensions actually MEASURED for this stock, out of seven. An unmeasured dimension is left
     // out of the shape rather than drawn as zero, so the count must say so too (SPEC 21 rule 7).

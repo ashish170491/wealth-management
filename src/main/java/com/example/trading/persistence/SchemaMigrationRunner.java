@@ -81,6 +81,8 @@ public class SchemaMigrationRunner {
      */
     private static final List<String[]> ENSURE_COLUMNS = List.<String[]>of(
             new String[]{"annual_fundamentals", "consolidated", "boolean"},
+            // B-195: a BSE-only holding. Every holdings read maps this column, so it must exist.
+            new String[]{"holdings", "nse_listed", "boolean"},
             // B-166: the integrated-feed gap pass records when it last tried a symbol. Gotcha 74:
             // if this column is silently missing the pass re-queues every symbol on every run.
             new String[]{"fundamentals_backfill_status", "integrated_gap_checked_on", "date"},

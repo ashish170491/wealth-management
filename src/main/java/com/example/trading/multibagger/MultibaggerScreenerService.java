@@ -291,6 +291,7 @@ public class MultibaggerScreenerService {
      * Returns scored and sorted list of candidates.
      */
     public List<MultibaggerScore> runFullScreening() {
+        refreshNseListings();
         List<String> universe = resolveUniverse();
         log.info("Multibagger Screening: Starting full screening of {} stocks (tier={})...",
                 universe.size(), config.getScreeningTier());
@@ -416,6 +417,7 @@ public class MultibaggerScreenerService {
      * genuine universe members and a row is what the scheduled run would have written.
      */
     public UnscoredBackfillResult screenUnscored(int limit, java.time.Instant deadline) {
+        refreshNseListings();
         List<String> universe = resolveUniverse();
 
         LocalDate date = scoreRepository.findScreeningDates().stream().findFirst().orElse(null);
@@ -622,11 +624,37 @@ public class MultibaggerScreenerService {
         return new java.util.ArrayList<>(merged);
     }
 
-    /** Active holdings as NSE symbols. Empty on failure: a missed holding is a gap, not a crash. */
+    /**
+     * Record which holdings NSE lists at all (B-195). Run by the screening passes only, because it may
+     * fetch NSE's share list: {@link #resolveUniverse()} is also read by page loads, so it uses the
+     * stored answer. An unreadable list changes nothing.
+     */
+    void refreshNseListings() {
+        try {
+            List<NseDataService.EquityListing> listed = nseDataService.fetchEquityList();
+            for (HoldingsEntity h : holdingsRepository.findActive()) {
+                Boolean now = com.example.trading.holdings.NseListing.isListed(h.getSymbol(), h.getIsin(), listed);
+                if (now != null && !now.equals(h.getNseListed())) {
+                    h.setNseListed(now);
+                    holdingsRepository.save(h);
+                }
+                if (Boolean.FALSE.equals(h.getNseListed())) {
+                    log.info("Multibagger Screening: {} is listed on BSE only, so NSE has no accounts for "
+                            + "it and it is not scored.", h.getSymbol());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not check which holdings NSE lists ({}); the last stored answer is used.",
+                    e.getMessage());
+        }
+    }
+
+    /** Active holdings as NSE symbols, leaving out any listed on BSE only (B-195). Empty on failure: a missed holding is a gap, not a crash. */
     private java.util.Set<String> heldNseSymbols() {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         try {
             for (HoldingsEntity h : holdingsRepository.findActive()) {
+                if (Boolean.FALSE.equals(h.getNseListed())) continue; // BSE only: B-195
                 String base = com.example.trading.holdings.SymbolVariants.base(h.getSymbol());
                 if (base != null && !base.isBlank()) out.add("NSE:" + base);
             }

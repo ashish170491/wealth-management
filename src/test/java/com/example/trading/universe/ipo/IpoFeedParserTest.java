@@ -79,6 +79,22 @@ class IpoFeedParserTest {
     }
 
     @Test
+    @DisplayName("B-196: NSE's new label for ordinary shares, verbatim from nseindia.in on 2026-12-15")
+    void pastRowWithTheNewEquityLabelIsMainboard() {
+        IpoFeedParser.PastRow r = IpoFeedParser.parsePastRow(map(
+                "company", "Lalbaba Engineering Limited", "htmSym", "lalbaba", "ipoEndDate", "14-DEC-2026",
+                "ipoStartDate", "10-DEC-2026", "issuePrice", "-", "linkRemovalDate", "14-DEC-2026",
+                "listingDate", "-", "priceRange", "Rs.400 to Rs.422", "securityType", "Equity",
+                "symbol", "LALBABA"));
+        assertThat(r.isMainboard()).isTrue();
+        assertThat(r.issueEnd()).isEqualTo(LocalDate.of(2026, 12, 14));
+        for (String other : new String[]{"SME", "DEBT", "InvIT", "REIT"}) {
+            assertThat(IpoFeedParser.parsePastRow(map("symbol", "X", "securityType", other)).isMainboard())
+                    .as(other).isFalse();
+        }
+    }
+
+    @Test
     @DisplayName("NSE's '-' placeholder is null, never a number or a date (Gotcha 61)")
     void placeholdersAreNull() {
         IpoFeedParser.PastRow r = IpoFeedParser.parsePastRow(map(

@@ -48,7 +48,7 @@ public class Nifty200WatchlistService {
         "AMBUJACEM", "AUROPHARMA", "BANKBARODA", "BOSCHLTD", "CANBK",
         "CHOLAFIN", "COLPAL", "DLF", "DABUR", "DIVISLAB",
         "GAIL", "GODREJCP", "HAVELLS", "HAL", "ICICIGI",
-        "ICICIPRULI", "IOC", "INDUSTOWER", "INDIGO", "JINDALSTEL",
+        "ICICILIFE", "IOC", "INDUSTOWER", "INDIGO", "JINDALSTEL",
         "JIOFIN", "JSL", "LICI", "LODHA", "LUPIN",
         "MARICO", "MOTHERSON", "NHPC", "NMDC", "NAUKRI",
         "PIDILITIND", "PFC", "PNB", "RECLTD", "SIEMENS",

@@ -21,6 +21,11 @@ export const COMPOUNDING = {
   NO: { type: 'warning', label: 'No' },
 };
 
+/** Why a holding listed only on BSE has no score (B-195). One wording for every screen. */
+export const BSE_ONLY = 'This company is listed only on BSE. The app reads company accounts from '
+  + 'NSE, which publishes none for it, so it is not scored: a score would rest on the share price '
+  + 'alone. Its price, gain or loss and chart levels are still correct.';
+
 /** Sort order: compounders first, then partial, then no, with unmeasured always last. */
 export function compoundingRank(row) {
   const v = row && row.compounding;
@@ -39,6 +44,7 @@ export function compoundingCell(row) {
   const reason = (row && row.compoundingReason) || '';
 
   if (!v || v === 'NOT_MEASURED') {
+    if (row && row.nseListed === false) return unmeasured(BSE_ONLY);
     return unmeasured(reason || 'Not enough of the company accounts could be read to judge this');
   }
   const spec = COMPOUNDING[v];
