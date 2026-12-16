@@ -61,7 +61,7 @@ import java.util.function.Supplier;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class DashboardService {
+public class DashboardService implements com.example.trading.integrity.DataHealthChecks {
 
 
     /**
@@ -326,6 +326,12 @@ public class DashboardService {
                 notChecked,
                 "Every check is listed, including the ones that passed. An empty list of "
                 + "problems would be indistinguishable from a list of checks that never ran.");
+    }
+
+    /** The same findings the Data health screen shows, for the morning briefing (SPEC 44.6). */
+    @Override
+    public List<DataHealth.Finding> currentFindings() {
+        return dataHealth().findings();
     }
 
     private static DashboardDto.DataHealthSummary summarise(List<DataHealth.Finding> findings) {

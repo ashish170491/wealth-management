@@ -801,7 +801,7 @@ Email is a first-class surface (§21 governs its language); the dashboard (§27)
 
 | Report | When | Sender | Spec |
 |---|---|---|---|
-| Morning Briefing | 09:30 MON-FRI | `MorningBriefingService` | §4 |
+| Morning Briefing (opens with a data warning when one is due, §44.6) | 09:30 MON-FRI | `MorningBriefingService` | §4 |
 | Portfolio Snapshot (daily) | 09:30 MON-FRI | `PortfolioSnapshotReportService` | §5, §7 |
 | FII/DII Activity | 10:00 MON-FRI | `FiiDiiReportService` | §12 |
 | Quantitative Discovery | 10:00 MON-FRI | `QuantitativeDiscoveryReportService` | §12.3 |
@@ -3657,10 +3657,32 @@ and a shorter answer directly above it is the two-surfaces-one-question failure 
 
 ### 44.5 What is not automated
 
-The screen reports; it does not alert. There is no scheduler, no email and no threshold that
-changes behaviour anywhere else — consistent with §19, since a data-health verdict is not an
-investment signal. Whether a PROBLEM should reach the daily emails is deferred until the screen
-has run long enough to establish its own false-alarm rate.
+The screen has no scheduler, and no verdict on it changes behaviour anywhere else — consistent
+with §19, since a data-health verdict is not an investment signal. The one thing that leaves the
+screen is the warning in §44.6.
+
+### 44.6 The warning in the morning briefing (2026-12-16, B-194)
+
+In November 2026 the screen showed the NSE outage on its first day and nobody opened it for a
+month. The 09:30 briefing therefore opens with a red box, and its subject starts with
+"[Data problem]", when either of these holds:
+
+1. **A part of the stock score is not working**: one of the seven weighted dimensions (§12.5) was
+   measured on under 80% of the last screening, or gave almost the same value to every stock.
+2. **A scheduled source has stopped**: a freshness or feed check reads PROBLEM, which needs at
+   least two missed sessions, or three weeks without an insider filing.
+
+Nothing else on the screen qualifies, because an alarm that fires every day is skipped on the day
+it matters. **A check that could not run is shown in amber**, so a briefing with no box means
+"checked, nothing found". The box repeats each morning until the fault is fixed.
+
+**Measured false-alarm rate:** replayed over the 79 screenings with a coverage row, rule 1 fires on
+17 of 17 outage runs and 0 of 62 healthy ones, whose lowest reading was 94%. Rule 2 has no such
+history; a holiday of two sessions or more would trip it, and the box says so.
+
+The rule is `OutageNotice` (pure). The briefing reads the findings through the `DataHealthChecks`
+port, which the dashboard implements, so the email and the screen use one set of findings. It
+cannot warn when the app does not run at all.
 
 Pinned by `DataHealthTest` (21 cases): the Saturday-scores-on-a-Sunday calendar case that a human
 reader gets wrong, the holiday ambiguity, the grace period, the sparse-table rule, the expiry on a
