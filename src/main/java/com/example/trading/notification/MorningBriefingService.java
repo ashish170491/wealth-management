@@ -1,6 +1,8 @@
 package com.example.trading.notification;
 
 import com.example.trading.jobs.JobRerun;
+import com.example.trading.integrity.DataHealthChecks;
+import com.example.trading.integrity.OutageNotice;
 import com.example.trading.ai.AiService;
 import com.example.trading.fiidii.FiiDiiDTO.DailyActivity;
 import com.example.trading.fiidii.FiiDiiDataService;
@@ -38,6 +40,8 @@ public class MorningBriefingService {
     /** SPEC 48.10. Both DB-only; the briefing already fetches from NSE, this adds nothing to that. */
     private final com.example.trading.macro.MacroExposureService macroExposureService;
     private final com.example.trading.macro.MacroReportRenderer macroReportRenderer;
+    /** SPEC 44.6 (B-194). DB-only: the same checks the Data health screen shows. */
+    private final DataHealthChecks dataHealthChecks;
 
     private static final DateTimeFormatter DATE_DISPLAY = DateTimeFormatter.ofPattern("dd MMM yyyy");
 
@@ -55,9 +59,10 @@ public class MorningBriefingService {
     public void sendMorningBriefing() {
         log.info("Morning Briefing: Building consolidated pre-market email...");
 
-        String html = buildBriefingHtml();
+        OutageNotice.Notice notice = outageNotice();
+        String html = buildBriefingHtml(notice);
         String today = LocalDate.now().format(DATE_DISPLAY);
-        String subject = "Morning Briefing - " + today + " | Pre-Market Analysis";
+        String subject = subjectPrefix(notice) + "Morning Briefing - " + today + " | Pre-Market Analysis";
 
         try {
             emailNotificationService.sendHtmlEmail(subject, html);
@@ -77,7 +82,14 @@ public class MorningBriefingService {
      * the AI provider, so callers must cache and only invoke it on an explicit request.
      */
     public String buildBriefingHtml() {
+        return buildBriefingHtml(outageNotice());
+    }
+
+    private String buildBriefingHtml(OutageNotice.Notice notice) {
         StringBuilder content = new StringBuilder();
+
+        // 0. Data warning, first so nothing below it is read without it. Usually empty.
+        content.append(buildOutageSection(notice, templateService));
 
         // 1. Market Pulse - FII/DII
         content.append(buildFiiDiiSection());
@@ -103,6 +115,60 @@ public class MorningBriefingService {
                 "Pre-Market Analysis & Trading Plan",
                 content.toString()
         );
+    }
+
+    // ============================================================
+    // Section 0: Data warning (SPEC 44.6, B-194)
+    // ============================================================
+
+    private OutageNotice.Notice outageNotice() {
+        try {
+            OutageNotice.Notice notice = OutageNotice.from(dataHealthChecks.currentFindings());
+            if (notice.isOutage()) {
+                log.warn("Morning Briefing: data warning shown. Score parts {}, stopped sources {}",
+                        notice.scoreParts(), notice.sources());
+            }
+            return notice;
+        } catch (Exception e) {
+            log.error("Morning Briefing: the data checks failed, and the email says so: {}", e.getMessage(), e);
+            return OutageNotice.checksFailed();
+        }
+    }
+
+    static String subjectPrefix(OutageNotice.Notice notice) {
+        return notice.isOutage() ? "[Data problem] " : "";
+    }
+
+    static String buildOutageSection(OutageNotice.Notice notice, EmailTemplateService templates) {
+        if (notice.isEmpty()) return "";
+        StringBuilder body = new StringBuilder();
+        if (!notice.scoreParts().isEmpty()) {
+            body.append("<p>The stock score has seven parts. In the last screening, ")
+                    .append(notice.scoreParts().size()).append(" of them did not work properly:</p>")
+                    .append(list(notice.scoreParts()));
+        }
+        if (!notice.sources().isEmpty()) {
+            body.append("<p>These have stopped updating (or the market was shut for that long):</p>")
+                    .append(list(notice.sources()));
+        }
+        if (!notice.unchecked().isEmpty()) {
+            body.append("<p>These could not be checked, so they may or may not be working:</p>")
+                    .append(list(notice.unchecked()));
+        }
+        body.append("<p><strong>What this means:</strong> this is about the app's data, not about your "
+                + "companies. Scores, picks and thesis alerts built on it can be wrong, so do not rely on a "
+                + "change in them until this message is gone. The Data health page has the details.</p>");
+        return notice.isOutage()
+                ? templates.alert("danger", "&#9888;", "Some of the data behind today's numbers is missing", body.toString())
+                : templates.alert("warning", "&#9888;", "The app could not check all of its data", body.toString());
+    }
+
+    private static String list(List<String> items) {
+        StringBuilder sb = new StringBuilder("<ul>");
+        for (String item : items) {
+            sb.append("<li>").append(org.springframework.web.util.HtmlUtils.htmlEscape(item)).append("</li>");
+        }
+        return sb.append("</ul>").toString();
     }
 
     // ============================================================
