@@ -139,6 +139,55 @@ class ValuationGapSnapshotServiceTest {
         assertThat(service.captureNow(TODAY, ValuationGapSnapshotService.SCHEDULED).skipped()).isFalse();
     }
 
+    private ValuationReading withoutMarketCap(String symbol) {
+        var b = eligible(symbol);
+        var s = b.score();
+        return ValuationGapService.assemble(new ValuationGapService.Inputs(b.requested(), b.annualSymbol(), b.asOf(),
+                new ValuationGapService.ScoreFacts(s.symbol(), s.screeningDate(), s.price(), null, s.industry(),
+                        s.dcfVerdict(), s.dcfImpliedGrowthPct(), s.scoringVersion()),
+                b.annual(), b.quarters(), b.naFinancial()));
+    }
+
+    @Test
+    @DisplayName("B-198: a run where no stock has a market cap is a skip with the counts, and nothing is written")
+    void outageRunIsNotRecorded() {
+        readings(withoutMarketCap("NSE:A"), withoutMarketCap("NSE:B"), withoutMarketCap("NSE:C"));
+        for (String origin : List.of(ValuationGapSnapshotService.SCHEDULED, ValuationGapSnapshotService.MANUAL)) {
+            var result = service.captureNow(TODAY, origin);
+            assertThat(result.skipped()).isTrue();
+            assertThat(result.skipReason()).contains("Only 0 of 3 stocks").contains(TODAY.toString());
+        }
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("B-198: one stock without a market cap in a healthy run is still recorded as a refusal")
+    void singleMissingMarketCapIsStillData() {
+        readings(good("NSE:A"), good("NSE:B"), withoutMarketCap("NSE:C"));
+        var result = service.captureNow(TODAY, ValuationGapSnapshotService.SCHEDULED);
+        assertThat(result.skipped()).isFalse();
+        assertThat(result.written()).isEqualTo(3);
+        assertThat(result.refused()).containsEntry("NO_PRICE_ON_FILE", 1);
+    }
+
+    @Test
+    @DisplayName("B-198: the cut is half the run: exactly half is captured, one fewer is not")
+    void outageBoundary() {
+        readings(good("NSE:A"), withoutMarketCap("NSE:B"));
+        assertThat(service.captureNow(TODAY, ValuationGapSnapshotService.SCHEDULED).skipped()).isFalse();
+        readings(good("NSE:A"), withoutMarketCap("NSE:B"), withoutMarketCap("NSE:C"));
+        assertThat(service.captureNow(TODAY, ValuationGapSnapshotService.SCHEDULED).skipped()).isTrue();
+    }
+
+    @Test
+    @DisplayName("B-198: a run full of refusals for other reasons is not an outage")
+    void otherRefusalsAreNotAnOutage() {
+        readings(refusedLoss("NSE:A"), refusedLoss("NSE:B"), refusedLoss("NSE:C"));
+        var result = service.captureNow(TODAY, ValuationGapSnapshotService.SCHEDULED);
+        assertThat(result.skipped()).isFalse();
+        assertThat(result.written()).isEqualTo(3);
+    }
+
     @Test
     @DisplayName("a partial screening date is never asked for: only the latest COMPLETE date reaches readAll")
     void onlyTheCompleteDateIsRead() {

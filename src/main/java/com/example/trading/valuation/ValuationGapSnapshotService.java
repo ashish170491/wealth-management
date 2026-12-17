@@ -45,6 +45,17 @@ public class ValuationGapSnapshotService {
     public static final String MANUAL = "MANUAL";
 
     /**
+     * The least share of a run's stocks that must carry a market cap before the run is captured
+     * (B-198). Measured over every screening from 23 Aug to 17 Dec 2026: 94-96% on every healthy run
+     * and 0% on every run of the NSE outage, so half sits in an empty gap.
+     *
+     * <p><b>Deliberately not in {@link ValuationGapRules}.</b> It decides whether to record, never what
+     * a reading says. Added there it would change the fingerprint, which is part of every inputs hash,
+     * and the next capture would write a new row for every stock.
+     */
+    static final double MIN_MARKET_CAP_SHARE = 0.50;
+
+    /**
      * @param skipped    true when nothing was attempted; {@code skipReason} then says why
      * @param written    rows appended
      * @param unchanged  stocks whose inputs were already on record
@@ -76,6 +87,11 @@ public class ValuationGapSnapshotService {
         }
 
         ValuationGapService.Batch batch = valuationGapService.readAll(complete, asOf);
+        String outage = outageReason(batch.readings(), complete);
+        if (outage != null) {
+            log.warn("Valuation-gap snapshot ({}): {}", origin, outage);
+            return CaptureResult.skip(outage);
+        }
         Set<String> stored = new HashSet<>();
         for (Object[] row : repository.findStoredHashes(ValuationGapRules.RULESET)) {
             stored.add(row[0] + "|" + row[1]);
@@ -120,6 +136,29 @@ public class ValuationGapSnapshotService {
                     + "rows already on file are skipped.", failed);
         }
         return result;
+    }
+
+    /**
+     * Why this run must not be recorded, or null when it may be (B-198).
+     *
+     * <p>When the filings source is down, every stock loses its market cap at once and would be filed
+     * as {@code NO_PRICE_ON_FILE}: a fact about the feed, recorded as a fact about the company. It also
+     * cannot correct itself. When the data returns, the inputs match the row from before the outage, so
+     * nothing is written and the outage row stays the newest one.
+     */
+    static String outageReason(List<ValuationReading> readings, LocalDate complete) {
+        int total = 0, priced = 0;
+        for (ValuationReading r : readings) {
+            if (r.capture() == null) continue;      // never recorded, so it says nothing about the run
+            total++;
+            Double cap = r.capture().marketCapCr();
+            if (cap != null && cap > 0) priced++;
+        }
+        if (total == 0 || priced >= MIN_MARKET_CAP_SHARE * total) return null;
+        return "Only " + priced + " of " + total + " stocks in the " + complete + " screening have a market cap, "
+                + "which means the filings data was not available. No snapshot was taken, so the outage is not "
+                + "recorded as a finding about each company. The next weekday run after the data returns will "
+                + "capture normally.";
     }
 
     // ------------------------------------------------------------------------------------ reads
