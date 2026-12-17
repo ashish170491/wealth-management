@@ -312,6 +312,7 @@ public class StockValuationService {
         data.setStockPe(stockPe);
         data.setEps(ttmEps != null ? ttmEps : ttmProfit / sharesCr);
         data.setMarketCap(marketCapCr);
+        data.setSharesOutstandingCr(sharesCr);
         data.setIndustry(sectorHint != null ? sectorHint : getIndustryForSymbol(cleanSymbol));
 
         recordSectorPeSample(sectorHint, stockPe);
@@ -770,7 +771,14 @@ public class StockValuationService {
         private Double stockPe;
         private Double industryPe;
         private Double peDeviation;      // % deviation from industry PE
-        private Double marketCap;        // In crores
+        private Double marketCap;        // In crores, at the price this valuation was computed at
+        /**
+         * Share count behind {@link #marketCap}, in crore (paid-up ÷ face value ÷ 1e7, or profit ÷
+         * EPS when the filing omits paid-up capital). Null when the market cap did not come from a
+         * share count (the NSE quote path) or there is none (the sector-PE fallback). It lets a
+         * caller price the market cap at its own price, since this object is cached for 24 hours.
+         */
+        private Double sharesOutstandingCr;
         private Double bookValue;
         private Double priceToBook;
         private Double eps;

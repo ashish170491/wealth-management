@@ -130,6 +130,53 @@ class StockValuationServiceTest {
         assertThat(data.getStockPe()).isCloseTo(20.0, within(0.1));
     }
 
+    // ------------------------------------------------------------------ B-186: the share count rides along
+
+    @Test
+    @DisplayName("B-186: the computed valuation carries the paid-up share count behind its market cap")
+    void carriesPaidUpShareCount() {
+        // The screener prices a row's market cap as its own price x this figure, because this
+        // object is cached for 24 hours. Without it the screener silently falls back to the
+        // cached market cap and the timing defect returns with every test green.
+        givenQuarters("NEWCO", List.of(
+                quarter(100.0, 10.0, 40.0),
+                quarter(100.0, 10.0, 40.0)));
+        givenPrice(200.0);
+
+        StockValuationService.ValuationData data = service.getValuationData("NSE:NEWCO", "IT");
+
+        assertThat(data.getSharesOutstandingCr()).isEqualTo(40.0);
+        assertThat(data.getMarketCap()).isCloseTo(200.0 * data.getSharesOutstandingCr(), within(1e-9));
+    }
+
+    @Test
+    @DisplayName("B-186: with no paid-up figure it carries the profit / EPS back-solve, in crore")
+    void carriesBackSolvedShareCount() {
+        // ttmProfit = 4 x 100 = 400 cr, ttmEps = 4 x 10 = 40 rupees -> 10 crore shares.
+        givenQuarters("BACKCO", List.of(
+                quarter(100.0, 10.0, null),
+                quarter(100.0, 10.0, null),
+                quarter(100.0, 10.0, null),
+                quarter(100.0, 10.0, null)));
+        givenPrice(150.0);
+
+        StockValuationService.ValuationData data = service.getValuationData("NSE:BACKCO", "IT");
+
+        assertThat(data.getSharesOutstandingCr()).isCloseTo(10.0, within(1e-9));
+        assertThat(data.getMarketCap()).isCloseTo(1500.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("B-186: no market cap means no share count - the fallback never invents one")
+    void noShareCountWithoutAMarketCap() {
+        givenQuarters("UNKNOWNCO", List.of());
+        givenPrice(100.0);
+        assertThat(service.getValuationData("NSE:UNKNOWNCO", "Pharma").getSharesOutstandingCr()).isNull();
+
+        givenQuarters("LOSSCO", List.of(quarter(-500.0, -5.0, 100.0)));
+        assertThat(service.getValuationData("NSE:LOSSCO", "Metals").getSharesOutstandingCr()).isNull();
+    }
+
     @Test
     @DisplayName("Loss-making companies return no PE rather than a nonsensical one")
     void lossMakingReturnsNoPe() {

@@ -944,8 +944,8 @@ public class MultibaggerScreenerService {
         // to +47 points and defeat the guarantee in SPEC §12.5 — MPHASIS reached 62 and
         // INDIGO 60 (ROE -34%) on the 2026-08-20 run despite being capped at 54 (B-020).
 
-        // Market cap classification
-        Double marketCap = valuation != null ? valuation.getMarketCap() : null;
+        // Market cap classification, at this row's own price rather than the cached valuation's (B-186)
+        Double marketCap = rowMarketCap(valuation, currentPrice);
         String marketCapCategory = MultibaggerScore.classifyMarketCap(marketCap, config.getSmallCapMax(), config.getMidCapMax());
 
         // Market cap bonus: small caps have more multibagger potential
@@ -1935,6 +1935,28 @@ public class MultibaggerScreenerService {
     }
 
     /**
+     * The market cap a screening row stores: its own {@code currentPrice} x the share count behind
+     * the valuation, in ₹ crore (the share count is already in crore).
+     *
+     * <p>{@code ValuationData} is cached for 24 hours, and its market cap is priced at whenever it
+     * was computed - on a weekday usually the 10:00 discovery scan. Stored beside the row's 14:xx
+     * candle close, market cap / price measured the intraday move instead of a share count, and the
+     * valuation-gap share-basis gate (SPEC 57, G7) refused stocks for it (B-186). The cached object
+     * is read, never mutated, so its other readers are unaffected.
+     *
+     * <p>Falls back to the valuation's own market cap when no share count stands behind it (the NSE
+     * quote path) or the price is unusable; null stays null (the sector-PE fallback).
+     */
+    static Double rowMarketCap(ValuationData valuation, double currentPrice) {
+        if (valuation == null) return null;
+        Double shares = valuation.getSharesOutstandingCr();
+        if (shares != null && shares > 0 && currentPrice > 0) {
+            return currentPrice * shares;
+        }
+        return valuation.getMarketCap();
+    }
+
+    /**
      * @return 0-100, or {@code null} when this stock's valuation is genuinely unmeasurable.
      *         Null means "exclude from the composite and renormalise", NOT "average" — see
      *         {@link #weightedComposite}. Returning a neutral 50 here is what let B-018 hide:
@@ -1973,8 +1995,9 @@ public class MultibaggerScreenerService {
             }
         }
 
-        // 2. Market cap bonus for growth potential — 30 pts
-        Double marketCap = valuation.getMarketCap();
+        // 2. Market cap bonus for growth potential — 30 pts. Priced at the row's price, the same
+        //    figure the row stores and classifies by (B-186).
+        Double marketCap = rowMarketCap(valuation, currentPrice);
         if (marketCap != null) {
             if (marketCap <= config.getSmallCapMax()) {
                 score += 20;
