@@ -39,5 +39,20 @@ public enum AnalystTargetStatus {
      * <p>An absence, not a zero. It is never counted in a hit rate, and the screens say
      * "not measured" rather than showing a 0% that would read as a call that went nowhere.
      */
-    UNPRICED
+    UNPRICED,
+
+    /**
+     * Final: the ticker the call was filed under no longer trades, so it can never be measured.
+     * A rename or merger (PEL, GSPL), or a temporary line that has ended (a partly-paid share or a
+     * rights entitlement). B-199.
+     *
+     * <p>Set only by hand, through {@code POST /api/analyst/unpriceable}, and only after the broker
+     * has been asked and cannot price the symbol in any series form. Never set automatically,
+     * because a feed that is down for a day would otherwise close calls for good (B-054).
+     *
+     * <p>Not moved to the successor's ticker: a target on Piramal Enterprises is not a target on
+     * Piramal Finance (Gotcha 14). Like UNPRICED it is never counted in a hit rate; unlike UNPRICED
+     * it is never retried, and it is counted separately so "not yet" and "never" do not read alike.
+     */
+    UNPRICEABLE
 }

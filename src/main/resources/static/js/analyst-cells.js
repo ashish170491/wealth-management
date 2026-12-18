@@ -23,6 +23,7 @@ export const TARGET_STATUS = {
   PENDING: { type: 'info', label: 'Still running' },
   SUPERSEDED: { type: 'neutral', label: 'Revised since' },
   UNPRICED: { type: 'unmeasured', label: NOT_MEASURED },
+  UNPRICEABLE: { type: 'neutral', label: 'Ticker no longer trades' },
 };
 
 /** What each status means, in a sentence, for the tooltip and the guide. */
@@ -32,6 +33,7 @@ export const STATUS_HELP = {
   PENDING: 'The horizon has not run out yet. It counts as neither a hit nor a miss until it does.',
   SUPERSEDED: 'The same brokerage published a new target before this one ran its course, so the claim was withdrawn. It is not counted as a miss, but it is counted as a revision.',
   UNPRICED: 'The closing price on the day of the call could not be recovered, so there is nothing to measure this against yet.',
+  UNPRICEABLE: 'The ticker this target was filed under no longer trades: the company was renamed or merged, or it was a temporary line such as a partly-paid share or a rights entitlement. It can never be measured, so it is kept on the record and left out of every hit rate.',
 };
 
 /** Sort order: resolved first (they carry information), then running, then unmeasurable. */

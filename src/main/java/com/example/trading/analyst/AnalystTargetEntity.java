@@ -133,7 +133,7 @@ public class AnalystTargetEntity {
     @Column(length = 8)
     private String direction;
 
-    /** PENDING / REACHED / MISSED / SUPERSEDED / UNPRICED. */
+    /** PENDING / REACHED / MISSED / SUPERSEDED / UNPRICED / UNPRICEABLE. */
     @Column(nullable = false, length = 16)
     private String status;
 
