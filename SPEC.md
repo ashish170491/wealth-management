@@ -7022,7 +7022,9 @@ own `job_run` outcome (the Saturday run already ends as completed-with-errors ro
 would not be heard), self-healing next weekday. The same `ValuationGapService.assemble` builds the screen's
 reading and the stored one. Capture uses only the **latest complete screening date** (≥ 90% of the largest
 run in the last fortnight — the table holds dates with 86, 2 and 1 rows) and is skipped when none is within
-5 days. **A row is written only when the method's inputs change** (`inputs_hash`: status, reason, the rule
+5 days. **It is also skipped when fewer than half of that run's stocks carry a market cap** (B-198): healthy runs
+read 94-96% and the NSE outage read 0%, and recording one files a dead feed as a finding about each company.
+The cut-off lives in the capture, not in the rule-set, so it does not change the fingerprint. **A row is written only when the method's inputs change** (`inputs_hash`: status, reason, the rule
 fingerprint, the raw series and the actions — **not** price, market cap, the reverse-DCF columns or
 row-updated times, which change daily), so a stock yields about one row per fiscal-year filing plus
 revisions, not one a week. Each row is saved on its own (Gotcha 129); a failed row is counted and logged at
