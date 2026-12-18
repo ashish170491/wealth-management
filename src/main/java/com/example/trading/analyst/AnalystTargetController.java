@@ -1,6 +1,7 @@
 package com.example.trading.analyst;
 
 import com.example.trading.scheduler.MarketHoursService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,7 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The analyst target ledger (SPEC §49.8).
@@ -41,6 +43,7 @@ public class AnalystTargetController {
     private final AnalystTargetOutcomeService outcomeService;
     private final BrokerResearchCaptureService feedCaptureService;
     private final AnalystTargetConfig config;
+    private final AnalystTargetRetirementService retirementService;
 
     private final MarketHoursService marketHoursService;
 
@@ -183,6 +186,41 @@ public class AnalystTargetController {
                         && !ZonedDateTime.now(marketHoursService.getMarketZone())
                         .toLocalTime().isBefore(BROKER_CRUNCH_START),
                 limit));
+    }
+
+    /** This app has no sign-in (B-183), so a write that closes records for good is local-only. */
+    private static final Set<String> LOOPBACK = Set.of("127.0.0.1", "0:0:0:0:0:0:0:1", "::1");
+
+    /**
+     * Close the open targets filed under a ticker that no longer trades (B-199): mark them
+     * {@code UNPRICEABLE}, which is final and never retried.
+     *
+     * <p>Asks the broker first (one paced quote, up to seven series forms) and refuses with 409 if it
+     * still prices the symbol. 404 when no open target is filed under it. Refused from 14:00 on a
+     * trading day for the broker budget, and from any address but this machine's.
+     */
+    @PostMapping("/unpriceable")
+    public ResponseEntity<?> markUnpriceable(@RequestParam String symbol, HttpServletRequest request) {
+        if (!LOOPBACK.contains(request.getRemoteAddr())) {
+            log.warn("Analyst ledger: closing targets refused for non-loopback caller {}", request.getRemoteAddr());
+            Map<String, Object> m = reason("Closing targets can be done only from the machine the app runs "
+                    + "on. This app has no sign-in, so access is limited to the local interface.");
+            m.put("status", 403);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(m);
+        }
+        ZonedDateTime now = ZonedDateTime.now(marketHoursService.getMarketZone());
+        if (marketHoursService.isMarketOpen() && !now.toLocalTime().isBefore(BROKER_CRUNCH_START)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(reason(
+                    "This asks the broker whether the ticker still trades, and from 14:00 the screening "
+                            + "and close-ramp jobs own the broker rate limit. Try again before 14:00, "
+                            + "or after the close."));
+        }
+        AnalystTargetRetirementService.Result r = retirementService.markUnpriceable(symbol);
+        return switch (r.outcome()) {
+            case CLOSED -> ResponseEntity.ok(r);
+            case NO_OPEN_TARGETS -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(r);
+            case STILL_TRADES -> ResponseEntity.status(HttpStatus.CONFLICT).body(r);
+        };
     }
 
     private static Map<String, Object> reason(String why) {

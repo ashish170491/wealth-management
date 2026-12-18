@@ -105,6 +105,25 @@ class KiteSeriesFallbackTest {
         assertThat(KiteBrokerClient.seriesCandidates("NSE:NIFTY 50")).containsExactly("NSE:NIFTY 50");
         assertThat(KiteBrokerClient.seriesCandidates("BSE:INFY")).containsExactly("BSE:INFY");
         assertThat(KiteBrokerClient.seriesCandidates("NSE:HFCL"))
-                .containsExactly("NSE:HFCL", "NSE:HFCL-BE", "NSE:HFCL-BZ", "NSE:HFCL-SM", "NSE:HFCL-ST");
+                .containsExactly("NSE:HFCL", "NSE:HFCL-BE", "NSE:HFCL-BZ", "NSE:HFCL-SM", "NSE:HFCL-ST",
+                        "NSE:HFCL-RR", "NSE:HFCL-IV");
+    }
+
+    @Test
+    @DisplayName("REIT and InvIT units are found on their own series, under the name the app asked for (B-199)")
+    void findsTrustSeries() {
+        // Kite priced these on 2026-12-18 as EMBASSY-RR and PGINVIT-IV, and nothing under the plain name.
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        KiteBrokerClient kite = kiteKnowing(Set.of("NSE:EMBASSY-RR", "NSE:PGINVIT-IV"), asked);
+        assertThat(dataOf(kite.getQuote("NSE:EMBASSY"))).containsKey("NSE:EMBASSY");
+        assertThat(dataOf(kite.getQuote("NSE:PGINVIT"))).containsKey("NSE:PGINVIT");
+        assertThat(asked).contains("NSE:EMBASSY-RR", "NSE:PGINVIT-IV");
+    }
+
+    @Test
+    @DisplayName("A trust stored with its series suffix still reaches the plain form (B-199)")
+    void trustSuffixStrips() {
+        assertThat(KiteBrokerClient.seriesCandidates("NSE:EMBASSY-RR"))
+                .startsWith("NSE:EMBASSY-RR", "NSE:EMBASSY");
     }
 }

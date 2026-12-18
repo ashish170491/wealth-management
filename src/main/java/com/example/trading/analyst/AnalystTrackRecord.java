@@ -66,6 +66,7 @@ public final class AnalystTrackRecord {
                               int pending,
                               int superseded,
                               int unpriced,
+                              int unpriceable,
                               Double hitRatePercent,
                               Double medianExcessReturnPct,
                               Double medianDaysToReach,
@@ -105,7 +106,7 @@ public final class AnalystTrackRecord {
     }
 
     static HouseRecord record(String house, List<AnalystTargetEntity> rows, int minResolved) {
-        int reached = 0, missed = 0, pending = 0, superseded = 0, unpriced = 0;
+        int reached = 0, missed = 0, pending = 0, superseded = 0, unpriced = 0, unpriceable = 0;
         List<Double> excess = new ArrayList<>();
         List<Double> daysToReach = new ArrayList<>();
         List<Double> claimedUpside = new ArrayList<>();
@@ -120,6 +121,8 @@ public final class AnalystTrackRecord {
                 case "MISSED" -> missed++;
                 case "SUPERSEDED" -> superseded++;
                 case "UNPRICED" -> unpriced++;
+                // Explicit, because the default below would count a dead ticker as a live call.
+                case "UNPRICEABLE" -> unpriceable++;
                 default -> pending++;
             }
             // Only a resolved call contributes to the return column. A pending call's return so
@@ -144,6 +147,7 @@ public final class AnalystTrackRecord {
                 pending,
                 superseded,
                 unpriced,
+                unpriceable,
                 enough ? reached * 100.0 / resolved : null,
                 enough ? median(excess) : null,
                 median(daysToReach),

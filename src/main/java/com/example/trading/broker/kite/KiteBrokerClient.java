@@ -139,7 +139,7 @@ public class KiteBrokerClient implements BrokerClient {
                     aliasQuote(result, querySymbol, symbol);
                     if (resolvedQuoteSymbol.putIfAbsent(symbol, querySymbol) == null) {
                         log.info("Kite quotes {} as {} - the stock is on a different NSE series board "
-                                + "(-BE/-BZ = trade-to-trade surveillance, -SM/-ST = SME). B-169.", symbol, querySymbol);
+                                + "(-BE/-BZ = trade-to-trade surveillance, -SM/-ST = SME, -RR/-IV = REIT/InvIT units). B-169, B-199.", symbol, querySymbol);
                     }
                 }
                 return result;
@@ -189,7 +189,7 @@ public class KiteBrokerClient implements BrokerClient {
 
     /** NSE series suffixes a Kite equity tradingsymbol can carry. */
     private static final java.util.regex.Pattern SERIES_SUFFIX =
-            java.util.regex.Pattern.compile("-(BE|BZ|BL|IL|SM|ST)$");
+            java.util.regex.Pattern.compile("-(BE|BZ|BL|IL|SM|ST|RR|IV)$");
 
     /**
      * The forms to ask Kite for, in order: as given, then the plain ticker, then the plain ticker
@@ -204,7 +204,9 @@ public class KiteBrokerClient implements BrokerClient {
         out.add(symbol);
         out.add(base);
         if (symbol.startsWith("NSE:")) {
-            for (String series : java.util.List.of("BE", "BZ", "SM", "ST")) out.add(base + "-" + series);
+            // RR = a REIT, IV = an InvIT: NSE trades units of a trust on its own series, and Kite
+            // names them that way (EMBASSY-RR, PGINVIT-IV). B-199.
+            for (String series : java.util.List.of("BE", "BZ", "SM", "ST", "RR", "IV")) out.add(base + "-" + series);
         }
         return java.util.List.copyOf(out);
     }

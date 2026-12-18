@@ -880,6 +880,7 @@ Every job below carries `zone = "Asia/Kolkata"` and, unless the Guard column say
 - `GET /api/analyst/recent?days=` — recently recorded targets across every stock. DB-only
 - `POST /api/analyst/capture` — mine the stored headline feed now (DB-only, but it writes)
 - `POST /api/analyst/measure` — measure the open book now; **refused from 14:00 with a 409 carrying its reason**
+- `POST /api/analyst/unpriceable?symbol=` — close the open targets on a ticker that no longer trades (B-199); asks the broker first, loopback-only, refused from 14:00
 - `GET /api/valuation-gap?symbol=` — what today’s price requires of earnings against the business’s own record (§57): the record with its standard error, the FY2031 historical-trend comparison (only when reliable, never stored), the required-growth grid, and the stored reverse-DCF reading — three separate cards. 200 always, 404 only for a stock in no table. DB-only
 - `GET /api/valuation-gap/rules` / `/coverage` / `/snapshots?symbol=` — the rule table and fingerprint; the funnel by first failing gate plus the snapshot record’s counts; one stock’s stored validation rows. DB- or classpath-only
 - `POST /api/valuation-gap/snapshot` — capture the method-validation record now. Idempotent; **403 from any non-loopback address**, 409 with the reason when switched off or no complete screening date is within 5 days. `POST /challenge?symbol=` — the optional, off-by-default assumption challenger
@@ -4372,7 +4373,12 @@ never had, pointed at somebody else's opinions.
 | (c) Coverage row | `screening_coverage` signal **`AnalystTarget`**: measured = at least one recorded target for the stock, notMeasured = none, **notApplicable never** (every listed company can be covered, so an absence is our feed's blind spot). No 0-100 value, so `collapsed` stays null (Gotcha 88) |
 | (d) Shadow | **`trading.multibagger.analyst-target-actionable: false`**, permanently in this phase, and **no companion bonus figure exists to switch on** — choosing how many points a brokerage upgrade is worth before the measurement has shown it has a sign is Gotcha 30 in miniature. Pinned by `NewSignalShadowModeTest` and `AnalystSurfaceContractTest` |
 
-**§20 rule 10**: the status vocabulary is `PENDING / REACHED / MISSED / SUPERSEDED / UNPRICED`. It
+**§20 rule 10**: the status vocabulary is `PENDING / REACHED / MISSED / SUPERSEDED / UNPRICED /
+UNPRICEABLE`. `UNPRICEABLE` (B-199, 2026-12-18) is final: the ticker the call was filed under no
+longer trades (a rename, a merger, or a partly-paid share or rights entitlement that has ended). It is
+set only by hand, only after the broker cannot price the symbol in any series form, is never moved to
+a successor's ticker, and like `UNPRICED` is never in a hit rate - but it is counted on its own, so
+"not yet" and "never" do not read alike. The vocabulary
 contains no instruction to transact and `AnalystSurfaceContractTest` fails if one is added. The
 rating column reports what a house *said* (`BUY / HOLD / SELL / NOT_STATED`) and is never an input
 to `BuyTimingVerdict` (§37.3).
@@ -4536,6 +4542,9 @@ gap, not something to derive.
 - `POST /api/analyst/capture` — mine the stored headlines now (DB-only, but it writes, so POST).
 - `POST /api/analyst/measure` — measure now; **refused 14:00 onwards on a trading day with a 409
   carrying its reason** (B-049).
+- `POST /api/analyst/unpriceable?symbol=` — close the open targets on a ticker that no longer trades
+  (B-199). Asks the broker first and refuses with 409 if it still prices the symbol; 404 when none is
+  open; loopback-only (403); refused from 14:00 on a trading day.
 
 Both GETs are read on page load by **Track Record** (`accuracy.html`) — the analysts' record sits
 directly beneath the app's own, because it is the same question asked of someone else on the same

@@ -281,6 +281,11 @@ public class AnalystTargetViewService {
                     ? "One brokerage. A single target is one firm's opinion, not a market view."
                     : houses + " brokerages have published a target that is still running.";
         }
+        if (all.stream().allMatch(r -> AnalystTargetStatus.UNPRICEABLE.name().equals(r.getStatus()))) {
+            return "Recorded under a ticker that no longer trades (renamed, merged, or a temporary "
+                    + "line that has ended), so these targets can never be measured. They are kept "
+                    + "on the record and left out of every hit rate.";
+        }
         boolean anyUnpriced = all.stream()
                 .anyMatch(r -> AnalystTargetStatus.UNPRICED.name().equals(r.getStatus()));
         if (anyUnpriced) {
@@ -638,7 +643,7 @@ public class AnalystTargetViewService {
      * is mostly here, not in the hit rate.
      */
     Map<String, Object> coverage(List<AnalystTargetEntity> rows) {
-        int resolved = 0, pending = 0, superseded = 0, unpriced = 0;
+        int resolved = 0, pending = 0, superseded = 0, unpriced = 0, unpriceable = 0;
         Set<String> stocks = new TreeSet<>();
         Set<String> houses = new TreeSet<>();
         for (AnalystTargetEntity r : rows) {
@@ -648,6 +653,8 @@ public class AnalystTargetViewService {
                 case "REACHED", "MISSED" -> resolved++;
                 case "SUPERSEDED" -> superseded++;
                 case "UNPRICED" -> unpriced++;
+                // Explicit, because the default below would count a dead ticker as still running.
+                case "UNPRICEABLE" -> unpriceable++;
                 default -> pending++;
             }
         }
@@ -659,6 +666,7 @@ public class AnalystTargetViewService {
         out.put("stillRunning", pending);
         out.put("revised", superseded);
         out.put("notYetPriced", unpriced);
+        out.put("tickerNoLongerTrades", unpriceable);
         out.put("note", resolved == 0
                 ? "No target has run its course yet, so there is no hit rate to report — an empty "
                         + "record, not a bad one. The first twelve-month calls resolve a year after "

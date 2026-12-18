@@ -139,6 +139,24 @@ class AnalystTrackRecordTest {
     }
 
     @Test
+    @DisplayName("A call on a ticker that no longer trades is its own state, never a running call (B-199)")
+    void unpriceableIsNeitherPendingNorUnpriced() {
+        // The switch ends in "default -> pending": a status it does not name would count a dead
+        // ticker as a live call. And "never" must not read like "not yet".
+        List<AnalystTargetEntity> rows = List.of(
+                target("Emkay", "UNPRICEABLE"), target("Emkay", "UNPRICEABLE"),
+                target("Emkay", "UNPRICED"), target("Emkay", "PENDING"));
+
+        AnalystTrackRecord.HouseRecord r = house(rows, "Emkay");
+
+        assertThat(r.unpriceable()).isEqualTo(2);
+        assertThat(r.unpriced()).isEqualTo(1);
+        assertThat(r.pending()).isEqualTo(1);
+        assertThat(r.resolved()).isZero();
+        assertThat(r.hitRatePercent()).isNull();
+    }
+
+    @Test
     @DisplayName("The combined row comes first and covers every house")
     void combinedRowLeads() {
         List<AnalystTargetEntity> rows = List.of(
