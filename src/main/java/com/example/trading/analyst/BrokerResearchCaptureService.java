@@ -9,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 
@@ -54,6 +53,7 @@ public class BrokerResearchCaptureService {
                              int duplicates,
                              int unresolvedSymbol,
                              int rejected,
+                             int wrongSubject,
                              LocalDate oldestSeen,
                              LocalDate newestSeen,
                              Map<String, Integer> byHouse) {
@@ -89,8 +89,13 @@ public class BrokerResearchCaptureService {
     private FeedResult run(int maxPages, boolean stopWhenPageAddsNothing, BooleanSupplier shouldStop) {
         int limit = config.getFeedPageSize();
         int pages = 0, pagesFailed = 0, read = 0, written = 0, dup = 0, unresolved = 0, rejected = 0;
+        int wrongSubject = 0;
         LocalDate oldest = null, newest = null;
         Map<String, Integer> byHouse = new TreeMap<>();
+        // Read once per pass: every id the map knows, for the "is this note about another company?"
+        // test (B-200). Ids first seen during this pass are not in it, which can only let a note
+        // through, never refuse one.
+        List<FeedSubjectCheck.Entry> directory = client.directory();
 
         for (int page = 0; page < Math.max(1, maxPages); page++) {
             if (shouldStop.getAsBoolean()) {
@@ -123,7 +128,7 @@ public class BrokerResearchCaptureService {
                     if (newest == null || on.isAfter(newest)) newest = on;
                 }
 
-                Outcome outcome = store(row);
+                Outcome outcome = store(row, directory);
                 switch (outcome) {
                     case WRITTEN -> {
                         written++;
@@ -133,6 +138,7 @@ public class BrokerResearchCaptureService {
                     case DUPLICATE -> dup++;
                     case NO_SYMBOL -> unresolved++;
                     case REJECTED -> rejected++;
+                    case WRONG_SUBJECT -> wrongSubject++;
                 }
             }
 
@@ -140,15 +146,15 @@ public class BrokerResearchCaptureService {
         }
 
         FeedResult result = new FeedResult(pages, pagesFailed, read, written, dup, unresolved,
-                rejected, oldest, newest, byHouse);
+                rejected, wrongSubject, oldest, newest, byHouse);
         log.info("Analyst ledger: research feed pass - {} pages ({} failed), {} rows read, "
                         + "{} written, {} already on file, {} unresolvable to a symbol, "
-                        + "{} rejected ({} to {})",
-                pages, pagesFailed, read, written, dup, unresolved, rejected, oldest, newest);
+                        + "{} rejected, {} refused as filed under the wrong company ({} to {})",
+                pages, pagesFailed, read, written, dup, unresolved, rejected, wrongSubject, oldest, newest);
         return result;
     }
 
-    private enum Outcome { WRITTEN, DUPLICATE, NO_SYMBOL, REJECTED }
+    private enum Outcome { WRITTEN, DUPLICATE, NO_SYMBOL, REJECTED, WRONG_SUBJECT }
 
     /**
      * Resolve one feed row to a stock and file it.
@@ -157,8 +163,12 @@ public class BrokerResearchCaptureService {
      * cached — and falls back to reading the heading only when the row carries no usable id. That
      * ordering matters: the fallback is the path that produced B-109 and B-110, so it is used
      * where nothing better exists rather than as a peer.
+     *
+     * <p>The id is checked against the note before it is trusted (B-200): the feed tags some
+     * notes with another company's id, and filing one gives that company's target to another
+     * company's price. {@link FeedSubjectCheck} refuses such a note rather than re-filing it.
      */
-    private Outcome store(BrokerResearchRow row) {
+    private Outcome store(BrokerResearchRow row, List<FeedSubjectCheck.Entry> directory) {
         LocalDate on = row.effectiveDate();
         if (on == null || row.targetPrice() <= 0) return Outcome.REJECTED;
 
@@ -166,10 +176,22 @@ public class BrokerResearchCaptureService {
         String company = null;
         String matchedOn = null;
 
-        Optional<String> byId = client.resolveAny(row.scids());
-        if (byId.isPresent()) {
-            symbol = "NSE:" + byId.get();
-            matchedOn = "scid:" + String.join("+", row.scids());
+        List<FeedSubjectCheck.Entry> ids = client.resolveEntries(row.scids());
+        if (!ids.isEmpty()) {
+            FeedSubjectCheck.Decision d =
+                    FeedSubjectCheck.decide(row.heading(), row.researchPdfUrl(), ids, directory);
+            if (d.kind() != FeedSubjectCheck.Kind.USE) {
+                // WARN, not DEBUG: a refusal is a note the ledger chose not to file, and a reader
+                // should be able to see which and why (B-054).
+                log.warn("Analyst ledger: note {} from {} not filed - {} (feed ids {}, B-200)",
+                        row.feedId(), row.brokerage(), d.reason(), row.scids());
+                return Outcome.WRONG_SUBJECT;
+            }
+            symbol = "NSE:" + d.symbol();
+            // Which id answered, so a reading can be traced (Gotcha 84's discipline).
+            matchedOn = row.scids().size() > 1
+                    ? "scid:" + d.entry().scid() + " of " + String.join("+", row.scids())
+                    : "scid:" + d.entry().scid();
         } else if (row.heading() != null) {
             HeadlineSubjectResolver.Subject subject = HeadlineSubjectResolver.resolve(row.heading());
             if (subject.resolved()) {

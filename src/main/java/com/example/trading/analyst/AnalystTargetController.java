@@ -44,6 +44,7 @@ public class AnalystTargetController {
     private final BrokerResearchCaptureService feedCaptureService;
     private final AnalystTargetConfig config;
     private final AnalystTargetRetirementService retirementService;
+    private final AnalystTargetRefileService refileService;
 
     private final MarketHoursService marketHoursService;
 
@@ -221,6 +222,42 @@ public class AnalystTargetController {
             case NO_OPEN_TARGETS -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(r);
             case STILL_TRADES -> ResponseEntity.status(HttpStatus.CONFLICT).body(r);
         };
+    }
+
+    /**
+     * Move one target filed under the wrong company to the company its note is about (B-200).
+     * For a row a person has checked: the guard that finds these refuses rather than re-files,
+     * because an automatic re-file was measured to move renamed companies' notes to whoever now
+     * owns the old name. DB-only, so no market-hours refusal; loopback-only, because this app has
+     * no sign-in (B-183). 404 unknown id, 409 when the move would duplicate a call or is a no-op,
+     * 422 when the ticker is not a listing a note can be about.
+     */
+    @PostMapping("/refile")
+    public ResponseEntity<?> refile(@RequestParam long id, @RequestParam String symbol, HttpServletRequest request) {
+        if (!LOOPBACK.contains(request.getRemoteAddr())) {
+            log.warn("Analyst ledger: re-filing refused for non-loopback caller {}", request.getRemoteAddr());
+            Map<String, Object> m = reason("Re-filing a target can be done only from the machine the app runs "
+                    + "on. This app has no sign-in, so access is limited to the local interface.");
+            m.put("status", 403);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(m);
+        }
+        AnalystTargetRefileService.Result r = refileService.refile(id, symbol);
+        if (r.outcome() != AnalystTargetRefileService.Outcome.REFILED) {
+            HttpStatus status = switch (r.outcome()) {
+                case NOT_FOUND -> HttpStatus.NOT_FOUND;
+                case NOT_A_LISTING -> HttpStatus.UNPROCESSABLE_ENTITY;
+                default -> HttpStatus.CONFLICT;
+            };
+            return ResponseEntity.status(status).body(r);
+        }
+        // Supersession is re-derived after the move commits: the moved call may be replaced by a
+        // later one from the same house on its real ticker, and the calls it had wrongly marked
+        // revised may have a genuine replacement of their own.
+        int superseded = captureService.reconcileSupersessions();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("result", r);
+        body.put("supersessionReconciled", superseded);
+        return ResponseEntity.ok(body);
     }
 
     private static Map<String, Object> reason(String why) {

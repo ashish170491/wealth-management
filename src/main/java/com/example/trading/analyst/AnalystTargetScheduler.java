@@ -66,8 +66,9 @@ public class AnalystTargetScheduler {
         if (config.isFeedEnabled()) {
             try {
                 BrokerResearchCaptureService.FeedResult feed = feedCaptureService.captureLatest();
-                log.info("Analyst research feed: {} rows read, {} written, {} already on file",
-                        feed.rowsRead(), feed.written(), feed.duplicates());
+                log.info("Analyst research feed: {} rows read, {} written, {} already on file, "
+                                + "{} refused as filed under the wrong company",
+                        feed.rowsRead(), feed.written(), feed.duplicates(), feed.wrongSubject());
             } catch (Exception e) {
                 log.error("Analyst research feed capture failed: {}", e.toString(), e);
             }

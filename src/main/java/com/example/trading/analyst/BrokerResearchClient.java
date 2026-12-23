@@ -249,14 +249,39 @@ public class BrokerResearchClient {
         return Optional.ofNullable(symbol);
     }
 
-    /** The first of a row's ids that maps to a listed NSE symbol. */
-    public Optional<String> resolveAny(List<String> scids) {
-        if (scids == null) return Optional.empty();
+    /**
+     * Every one of a row's ids that maps to a listed NSE symbol, with the feed's label for it, in
+     * feed order.
+     *
+     * <p>All of them, not the first (B-200). A row can carry two companies' ids, and taking the
+     * first that resolved filed a Hikal note under ABB and four notes under Quess that were about
+     * Mahindra Lifespaces, LIC Housing, CDSL and Bajaj Housing. {@link FeedSubjectCheck} picks
+     * the id the note is actually about. Each id is looked up once ever, so the second id costs
+     * one request the first time it is seen.
+     */
+    public List<FeedSubjectCheck.Entry> resolveEntries(List<String> scids) {
+        List<FeedSubjectCheck.Entry> out = new ArrayList<>();
+        if (scids == null) return out;
         for (String scid : scids) {
             Optional<String> hit = resolveNseSymbol(scid);
-            if (hit.isPresent()) return hit;
+            if (hit.isEmpty()) continue;
+            String label = symbolRepository.findByScid(scid.trim())
+                    .map(BrokerSymbolEntity::getCompanyName).orElse(null);
+            out.add(new FeedSubjectCheck.Entry(scid.trim(), hit.get(), label));
         }
-        return Optional.empty();
+        return out;
+    }
+
+    /**
+     * Every id the map has resolved to a listing, for {@link FeedSubjectCheck}'s "does this note
+     * name another company the feed knows?" test. DB-only; read once per capture pass.
+     */
+    public List<FeedSubjectCheck.Entry> directory() {
+        List<FeedSubjectCheck.Entry> out = new ArrayList<>();
+        for (BrokerSymbolEntity e : symbolRepository.findByNseSymbolIsNotNull()) {
+            out.add(new FeedSubjectCheck.Entry(e.getScid(), e.getNseSymbol(), e.getCompanyName()));
+        }
+        return out;
     }
 
     private static String clean(String s) {
