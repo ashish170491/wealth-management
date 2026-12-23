@@ -2,6 +2,9 @@ package com.example.trading.dashboard;
 
 import com.example.trading.holdings.HoldingsDecayService;
 import com.example.trading.integrity.DataHealth;
+import com.example.trading.learning.validation.PromotionGate;
+import com.example.trading.persistence.WeightReviewEntity;
+import com.example.trading.persistence.WeightReviewRepository;
 import com.example.trading.persistence.ScreeningCoverageEntity;
 import com.example.trading.intelligence.recommendation.RecommendationAccuracyService;
 import com.example.trading.persistence.HoldingsEntity;
@@ -98,6 +101,7 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
     private final DiversificationService diversificationService;
     private final AllocationService allocationService;
     private final RecommendationAccuracyService accuracyService;
+    private final WeightReviewRepository weightReviewRepository;
     private final MarketHoursService marketHoursService;
 
     /**
@@ -511,22 +515,54 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
     private DashboardDto.AccuracyHeadline accuracyHeadline() {
         List<RecommendationAccuracyService.SourceHorizonStats> all =
                 quietly("accuracy", List::of, accuracyService::summarize);
+        List<WeightReviewEntity> reviews =
+                quietly("weight reviews", List::of, () -> weightReviewRepository.findRecent(HEADLINE_HORIZON_DAYS));
+        return accuracyHeadline(all, reviews);
+    }
 
+    /**
+     * The headline cell plus how many independent periods it really rests on (B-122).
+     *
+     * <p>The row count is ~300 stocks re-measured every few days over windows that share most of
+     * their days, so it says almost nothing about how much evidence there is; the walk-forward
+     * review's {@code independentPeriods} does. The count is read from the latest <b>recorded</b>
+     * review rather than recomputed here, so the landing page and the review can never disagree
+     * (Gotcha 85). Reviews measure the MULTIBAGGER composite, so the count is attached only to a
+     * MULTIBAGGER headline; for any other engine it is null rather than borrowed.
+     *
+     * <p>Package-private and static so the rule can be pinned without a Spring context.
+     */
+    static DashboardDto.AccuracyHeadline accuracyHeadline(
+            List<RecommendationAccuracyService.SourceHorizonStats> all,
+            List<WeightReviewEntity> reviewsAtHeadlineHorizon) {
         // Live pick engines only: SECTOR_REVERSAL was deleted on 2026-09-03 (IC -0.167 at 90d) and
         // would headline the landing page the moment its row count topped the live engines (B-122).
+        WeightReviewEntity latest = reviewsAtHeadlineHorizon == null ? null
+                : reviewsAtHeadlineHorizon.stream()
+                    .filter(r -> r.getIndependentPeriods() != null && r.getReviewDate() != null)
+                    .max(Comparator.comparing(WeightReviewEntity::getReviewDate)
+                            .thenComparing(WeightReviewEntity::getId,
+                                    Comparator.nullsFirst(Comparator.naturalOrder())))
+                    .orElse(null);
         return all.stream()
                 .filter(s -> !"SECTOR_REVERSAL".equals(s.getSource()))
                 .filter(s -> s.getHorizonDays() == HEADLINE_HORIZON_DAYS)
                 .max(Comparator.comparingInt(RecommendationAccuracyService.SourceHorizonStats::getSampleSize))
-                .map(s -> new DashboardDto.AccuracyHeadline(
-                        s.getSource(),
-                        s.getHorizonDays(),
-                        s.getSampleSize(),
-                        s.getSampleSize() >= MIN_SAMPLE_FOR_DISPLAY,
-                        s.getHitRatePercent(),
-                        s.getMeanReturnPercent(),
-                        s.getMeanExcessReturnPercent(),
-                        s.getInformationCoefficient()))
+                .map(s -> {
+                    boolean reviewed = latest != null && "MULTIBAGGER".equals(s.getSource());
+                    return new DashboardDto.AccuracyHeadline(
+                            s.getSource(),
+                            s.getHorizonDays(),
+                            s.getSampleSize(),
+                            s.getSampleSize() >= MIN_SAMPLE_FOR_DISPLAY,
+                            s.getHitRatePercent(),
+                            s.getMeanReturnPercent(),
+                            s.getMeanExcessReturnPercent(),
+                            s.getInformationCoefficient(),
+                            reviewed ? latest.getIndependentPeriods() : null,
+                            reviewed ? PromotionGate.MIN_INDEPENDENT_PERIODS : null,
+                            reviewed ? latest.getReviewDate() : null);
+                })
                 .orElse(null);
     }
 

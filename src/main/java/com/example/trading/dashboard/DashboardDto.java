@@ -75,6 +75,14 @@ public final class DashboardDto {
      * @param enoughData     false when {@code sampleSize} is below the display threshold; the
      *                       UI must then say "not enough data yet" rather than show the numbers
      * @param informationCoefficient score-vs-return correlation; null when not computable
+     * @param independentPeriods how many non-overlapping periods those picks actually amount to,
+     *                       from the latest recorded walk-forward review at this horizon (SPEC
+     *                       38.9). This, not {@code sampleSize}, is the sample size (Gotcha 92,
+     *                       B-122). Null when no review is on record for this engine and horizon:
+     *                       "not reviewed yet", never zero
+     * @param periodsRequired the count the promotion gate requires before a difference is treated
+     *                       as real; null when {@code independentPeriods} is
+     * @param periodsReviewedOn date of the review the count comes from, so a stale count says so
      */
     public record AccuracyHeadline(
             String source,
@@ -84,7 +92,10 @@ public final class DashboardDto {
             Double hitRatePercent,
             Double meanReturnPercent,
             Double meanExcessReturnPercent,
-            Double informationCoefficient) {
+            Double informationCoefficient,
+            Integer independentPeriods,
+            Integer periodsRequired,
+            java.time.LocalDate periodsReviewedOn) {
     }
 
     /**

@@ -6687,7 +6687,11 @@ Every active holding is in the screening universe and is never dropped by the ti
   QUANT_DISCOVERY (B-161).
 - **Macro readings are not picks**: excluded from `/api/accuracy/summary` and served, verdict-signed,
   by `GET /api/accuracy/macro` (B-162). The Overview headline excludes the deleted SECTOR_REVERSAL
-  (the open half of B-122).
+  (the open half of B-122). **Since 2026-12-18 it also states its independent-period count** beside
+  the pick count, read from the latest recorded walk-forward review at its horizon and dated, the
+  same source Track Record uses, so the two screens cannot disagree. No review on record reads "not
+  measured", never zero, and the count is attached only to a MULTIBAGGER headline because reviews
+  measure that composite (`AccuracyHeadlineTest`, B-122 closed).
 - **The TWR caveat sizes its uncertainty** in rupees and percentage points instead of asserting a
   direction (B-164).
 - **A prior walk-forward review counts toward stability only if a horizon separates it** from the
