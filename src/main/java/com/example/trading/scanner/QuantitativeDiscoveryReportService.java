@@ -19,14 +19,26 @@ public class QuantitativeDiscoveryReportService {
     private final QuantitativeDiscoveryService discoveryService;
     private final EmailNotificationService emailNotificationService;
     private final EmailTemplateService templateService;
+    private final DiscoveryConfig config;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy");
 
     /**
-     * Run discovery scan and send results via email.
+     * Run the discovery scan, and email its picks only when {@code trading.discovery.actionable}
+     * is on (B-201).
+     *
+     * <p>The scan always runs, and {@code runDiscoveryScan} records every pick with
+     * {@code RecommendationTracker} on its own, so the accuracy record keeps building while the
+     * email is off. Only the step that shows the picks is skipped.
      */
     public DiscoveryReport runAndSendReport() {
         DiscoveryReport report = discoveryService.runDiscoveryScan();
+
+        if (!config.isActionable()) {
+            log.info("Discovery Report: {} opportunities recorded for measurement, not emailed "
+                    + "(trading.discovery.actionable=false, B-201)", report.getOpportunities().size());
+            return report;
+        }
 
         if (report.getOpportunities().isEmpty()) {
             log.info("Discovery Report: No opportunities found, skipping email");
@@ -51,6 +63,11 @@ public class QuantitativeDiscoveryReportService {
         }
 
         return report;
+    }
+
+    /** Whether the picks are shown (emailed) or only measured. */
+    public boolean isActionable() {
+        return config.isActionable();
     }
 
     private String buildReportHtml(DiscoveryReport report) {

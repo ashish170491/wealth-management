@@ -262,7 +262,23 @@ and renaming it over the original is the version of this that cannot lose data.
 
 ## In Progress
 
-_None._
+### B-201 - The 10:00 discovery email kept presenting picks that its own record says lose  `[P1]`  `IN_PROGRESS 2026-12-18`
+
+- **Symptom:** every weekday at 10:00 the investor received a score-ranked list with entry, stop and target levels. Read on 2026-12-18 from `/api/accuracy/summary`, those picks trailed the Nifty by **2.4 pp at 30 days (663 picks) and 6.3 pp at 90 days (373)**, hit their stop-loss 39.8% / 41.8% of the time against their target 15.1% / 25.7%, and the score's IC was 0.007 / 0.023. Only the 180-day row is positive: +1.2 pp, on 57 picks, which is about one independent period.
+- **Root cause:** not a code defect. Nothing connected the measured record to the surface that shows the picks. The record was on the Track Record page, while the email went out every day regardless. SECTOR_REVERSAL had the same gap closed by hand in Aug (SPEC 25.6).
+- **Blast radius:** the investor's watchlist and buying decisions, via the daily email, the email sent by `GET /api/research/discover/quantitative`, and the 15:05 target-hit alert for these picks. Since 2026-09-05 SPEC 19 has also barred an output whose content is entry, stop and target levels.
+- **Fix:** `scanner/DiscoveryConfig` adds `trading.discovery.actionable` (Java default and yml **false**). When false, `QuantitativeDiscoveryReportService.runAndSendReport` still runs the scan, which records every pick with `RecommendationTracker`, and sends no email. The manual endpoint answers `MEASURED_NOT_SHOWN` with counts only, and `TargetHitAlertService` skips QUANT_DISCOVERY. SPEC 12.3, 14, 15, 25.6, 26.2.
+- **Tested:** `DiscoveryShadowModeTest` (7): the default and the yml are false; when off the scan still runs and nothing is emailed; when on the email goes as before; the target-hit alert skips these picks only while they are off.
+- **To verify before closing:** the first 10:00 run after deploy logs `recorded for measurement, not emailed`, sends no discovery email, and new QUANT_DISCOVERY rows still appear in `recommendations` for that date.
+
+### B-202 - A deleted engine could still email "recommended picks" through the target-hit alert  `[P2]`  `IN_PROGRESS 2026-12-18`
+
+- **Symptom (latent; not checked whether it fired):** `TargetHitAlertService.scanAndAlert` scanned `SECTOR_REVERSAL` recommendations as well as QUANT_DISCOVERY. The engine was deleted on 2026-09-03 (SPEC 39.2) after an IC of -0.163 / -0.195, but its rows are kept and the alert looks back 365 days. So any of its picks crossing its target before Sep 2027 would have been emailed as a recommended pick that had reached its target.
+- **Root cause:** the removal pass deleted the producer and kept the record, as SPEC 25.1 requires, but did not remove the record's one remaining reader that shows picks. B-162 fixed the same gap for the Overview headline only.
+- **Blast radius:** the 15:05 target-hit email, i.e. "consider booking or reviewing" prompts based on an engine that measured negative.
+- **Fix:** the SECTOR_REVERSAL scan is removed from the alert. The rule is now that only an engine whose picks are shown may announce that one reached its target. The rows stay for SPEC 23. SPEC 26.2.
+- **Tested:** `DiscoveryShadowModeTest.aDeletedEngineIsNeverAlertedWhateverTheSwitchSays`.
+- **To verify before closing:** the 15:05 run after deploy logs no SECTOR_REVERSAL lookup and completes without errors (jobs page).
 
 ---
 

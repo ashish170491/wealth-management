@@ -394,8 +394,18 @@ All features below already exist. They are kept and repositioned as **pre-purcha
 ### 12.2 AI Discovery ✅
 `GET /api/research/discover` — AI-driven thematic discovery: emerging themes, overlooked gems, contrarian ideas, portfolio gaps, universe expansion.
 
-### 12.3 Quantitative Discovery ✅
+### 12.3 Quantitative Discovery ✅ (measured, not shown — 2026-12-18)
 `GET /api/research/discover/quantitative` — data-only (no AI) 5-dimension composite with calculated entry/stop/target levels. Preferred for systematic candidate generation because it is reproducible.
+
+**Picks measured but not shown (decided 2026-12-18, B-201).** `trading.discovery.actionable` (default and yml **false**) decides whether the picks reach the investor: the 10:00 email, the email from the manual endpoint (which now answers `MEASURED_NOT_SHOWN` with counts only) and the §26 target-hit alert. It does **not** stop the scan or the §23 recording, so the record that decides whether the picks are ever shown again keeps building. The record on that date, from `/api/accuracy/summary`:
+
+| Horizon | Picks | Made money | Mean return | vs Nifty | IC | Target hit | Stop hit |
+|---|---|---|---|---|---|---|---|
+| 30 d | 663 | 39.5% | −1.56% | **−2.42 pp** | 0.007 | 15.1% | 39.8% |
+| 90 d | 373 | 45.8% | −0.12% | **−6.31 pp** | 0.023 | 25.7% | 41.8% |
+| 180 d | 57 | 61.4% | +8.90% | +1.22 pp | 0.302 | 38.6% | 21.1% |
+
+The 180-day row is the only positive one and rests on 57 picks from a few weeks of issue dates — about one independent period. This follows §25.6's precedent for SECTOR_REVERSAL: suppress what is shown after a negative quarter, keep measuring, decide after the next one. It also brings the email into line with §19, which since 2026-09-05 has barred an output whose content is entry, stop and target levels. **Turn it back on only on the 180- and 365-day record, read against its independent-period count (Gotcha 92).** `GET /api/research/levels/{symbol}` (one stock's levels, used on the stock page) is unaffected. `DiscoveryShadowModeTest` fails if the default moves.
 
 ### 12.4 Earnings & Shareholding ✅
 `GET /api/research/earnings/{symbol}`, `GET /api/research/shareholding/{symbol}` — quarterly trend with growth verdict (`STRONG_GROWTH` … `DECLINING`) and insider signal (`STRONG_BUY` … `STRONG_SELL`).
@@ -804,7 +814,7 @@ Email is a first-class surface (§21 governs its language); the dashboard (§27)
 | Morning Briefing (opens with a data warning when one is due, §44.6) | 09:30 MON-FRI | `MorningBriefingService` | §4 |
 | Portfolio Snapshot (daily) | 09:30 MON-FRI | `PortfolioSnapshotReportService` | §5, §7 |
 | FII/DII Activity | 10:00 MON-FRI | `FiiDiiReportService` | §12 |
-| Quantitative Discovery | 10:00 MON-FRI | `QuantitativeDiscoveryReportService` | §12.3 |
+| Quantitative Discovery — **switched off 2026-12-18**: picks measured, not shown (`trading.discovery.actionable: false`, §12.3, B-201) | 10:00 MON-FRI | `QuantitativeDiscoveryReportService` | §12.3 |
 | Accumulation reminder | 10:00 MON-FRI | `AccumulationReminderService` | §8 |
 | Exit-timing alerts | 10:00, 12:00, 14:00 MON-FRI | `ExitTimingAlertService` | §6, §35.5 |
 | Watchlist report | 11:00, 13:00, 15:00 MON-FRI | `WatchlistReportService` | §37 |
@@ -835,7 +845,7 @@ Every job below carries `zone = "Asia/Kolkata"` and, unless the Guard column say
 | 09:45 MON-FRI | Kite token refresh (recovery for the startup login) | `TokenManagementService.dailyTokenRefresh` | **none** — in-window; guarding it would defeat its purpose |
 | 09:45 MON-FRI | FII/DII fetch | `FiiDiiScheduler.fetchFiiDiiData` | market |
 | 10:00 MON-FRI | FII/DII report email | `FiiDiiScheduler.sendFiiDiiReport` | market |
-| 10:00 MON-FRI | Quantitative discovery scan | `QuantitativeDiscoveryScheduler.dailyDiscoveryScan` | market |
+| 10:00 MON-FRI | Quantitative discovery scan (still runs and records picks; emails only when `trading.discovery.actionable`, B-201) | `QuantitativeDiscoveryScheduler.dailyDiscoveryScan` | market |
 | 10:00 MON-FRI | Accumulation reminder | `AccumulationReminderService.dailyCheck` | market |
 | 10:00, 12:00, 14:00 MON-FRI | Exit-timing alerts | `ExitTimingAlertService.scheduledCheck` | market |
 | 10:00–14:00 hourly MON-FRI | Holdings price refresh | `HoldingsScheduler.refreshHoldingsPrices` | market |
@@ -1218,6 +1228,7 @@ One outcome row per `(recommendationId, horizonDays)` — idempotent across reru
 **§25.6 Acting on measured signal (2026-08-25).** Two decisions taken from the score-panel study (forward returns of every screened stock, 82 screening dates, independent of `recommendation_outcomes`):
 
 - **SECTOR_REVERSAL is measured but not actionable.** IC is negative at every horizon (**−0.163** @30d, **−0.195** @90d) — a higher upside score has predicted a *worse* realised return — and the independent Sector Tailwind panel IC (−0.009) shows no offsetting signal. At the time only the alert email was suppressed, and the scan continued so the signal kept being scored. **Superseded 2026-09-03**: after a second negative quarter the engine was removed outright (§39.2) — "keep scanning so it carries on being scored" is right for one negative quarter and wrong after two. The rows are kept; there is nothing left to re-enable.
+- **QUANT_DISCOVERY is measured but not shown (2026-12-18, B-201).** Same decision, same reasoning, one quarter later: the picks trailed the Nifty by 2.4 pp at 30 days and 6.3 pp at 90 days and hit their stop-loss about 40% of the time (table in §12.3). The scan and its recording continue; the email and the target-hit alert stop. If the 180- and 365-day rows confirm the 30/90-day reading, the engine goes the way SECTOR_REVERSAL did (§39.2); if they reverse it, `trading.discovery.actionable` turns it back on. A walk-forward review recorded the same day (`weight_reviews` #4) found the MULTIBAGGER composite's own rank IC at 0.0001 over 4 independent 30-day periods — no weight change follows from that either (§38.10).
 - **A high-conviction tier at composite ≥ 70.** Median 4-month return by band was 8.43% (80+), 7.23% (70-79), 4.71% (65-69), 2.34% (50-64), −0.19% (<50) — monotone, stepping up at 70. Reports lead with this band. It is a **presentation tier, not a filter**: no candidate is discarded, no score changes.
 
 **What was deliberately NOT done.** Per-dimension panel IC over the same window reads Financial Quality +0.042, Volume +0.018, Relative Strength +0.014, Technical Momentum +0.008, Price Structure −0.007, Sector Tailwind −0.009. Several balance-sheet metrics (ROE, ROA, cash conversion, interest coverage) show *negative* IC. **These are not grounds for re-weighting**: the window is one risk-on quarter in which quality factors are expected to lag, there are only ~5 independent 30-day periods, and quality is a multi-year thesis being judged on four months. Re-weighting here would be fitting noise — the same error §25.5 exists to prevent. The Valuation dimension's −0.083 is likewise **not** a verdict on the current engine: it was constant from June to 20 Aug (B-018), so that number describes the retired NSE-PE implementation, and the rebuilt XBRL+DCF version has no forward returns until late September.
@@ -1370,7 +1381,7 @@ Tell the investor, by email, **which specific stocks have reached their target p
 
 ### 26.2 Required Behavior
 **Sources (two):**
-- **Recommended picks** — the latest open recommendation per symbol from `QUANT_DISCOVERY` and `SECTOR_REVERSAL` that carries a `targetPrice` (issued within the last 365 days). `MULTIBAGGER` is excluded (it issues no per-pick target).
+- **Recommended picks** — the latest open recommendation per symbol from `QUANT_DISCOVERY` that carries a `targetPrice` (issued within the last 365 days), **only while `trading.discovery.actionable` is on** (switched off 2026-12-18, §12.3, B-201). `MULTIBAGGER` is excluded (it issues no per-pick target). `SECTOR_REVERSAL` is excluded (B-202, decided 2026-12-18): the engine was deleted on 2026-09-03 (§39.2), but its picks sat inside the 365-day lookback, so a removed engine could still email "recommended picks" until Sep 2027. Its rows stay on record for §23. In short, only an engine whose picks are shown may announce that one reached its target.
 - **Holdings** — owned stocks (`findActive()`) vs their `suggestedTarget1`.
 
 **Hit test:** live price (recommendations via `MarketDataService.getCurrentPrice`; holdings via the synced `currentPrice`) **≥ target**.

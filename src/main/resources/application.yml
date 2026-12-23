@@ -348,6 +348,15 @@ trading:
       # asks permission to begin does not prevent the contention it exists to prevent (defect 7.2).
       stop-after: "13:30"
 
+  # Quantitative discovery scan (SPEC §12.3, §25.6, B-201). The 10:00 scan still runs and still
+  # records every pick for accuracy tracking; "actionable" decides only whether the picks are SHOWN
+  # (the 10:00 email, the email from GET /api/research/discover/quantitative, the target-hit alert).
+  # Switched off 2026-12-18: the picks trailed the Nifty by 2.4 pp at 30 days and 6.3 pp at 90 days,
+  # and hit their stop-loss ~40% of the time. Turn back on only on the 180/365-day record, read
+  # against its independent periods (Gotcha 92). DiscoveryShadowModeTest fails if the default moves.
+  discovery:
+    actionable: false
+
   # Analyst target ledger (SPEC §49) — who said what, and whether they were right.
   #
   # Records price targets that named a brokerage AND a rupee figure in a news headline, then

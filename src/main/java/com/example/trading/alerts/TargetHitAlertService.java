@@ -1,6 +1,7 @@
 package com.example.trading.alerts;
 
 import com.example.trading.jobs.JobRerun;
+import com.example.trading.scanner.DiscoveryConfig;
 import com.example.trading.marketdata.MarketDataService;
 import com.example.trading.notification.EmailNotificationService;
 import com.example.trading.notification.EmailTemplateService;
@@ -53,6 +54,7 @@ public class TargetHitAlertService {
     private final EmailNotificationService emailNotificationService;
     private final EmailTemplateService templateService;
     private final MarketHoursService marketHoursService;
+    private final DiscoveryConfig discoveryConfig;
 
     /** One target row in the email. */
     public record TargetHit(String source, String symbol, double targetPrice,
@@ -81,8 +83,14 @@ public class TargetHitAlertService {
      */
     public int scanAndAlert() {
         List<TargetHit> newHits = new ArrayList<>();
-        newHits.addAll(scanRecommendations(Source.QUANT_DISCOVERY));
-        newHits.addAll(scanRecommendations(Source.SECTOR_REVERSAL));
+        // Only an engine whose picks are shown may announce that one of them reached its target.
+        // QUANT_DISCOVERY is measured but not shown while trading.discovery.actionable is false
+        // (B-201). SECTOR_REVERSAL was deleted on 2026-09-03 (SPEC 39.2) but its picks sat inside
+        // the 365-day lookback, so a removed engine could still email "recommended picks" until
+        // Sep 2027 (B-202); its rows stay on record for accuracy tracking and are never alerted.
+        if (discoveryConfig.isActionable()) {
+            newHits.addAll(scanRecommendations(Source.QUANT_DISCOVERY));
+        }
         // MACRO_EVENT is deliberately absent. Those rows are measurements of a risk reading, not
         // picks with a target to reach, and alerting on one would present "the ground tilted under
         // this business" as a price objective that had been met (SPEC 48.7).
