@@ -3431,7 +3431,7 @@ In order, because each depends on the one before:
 4. **Recalibrate §43's `REQUIRED_SHARE`** against the measured cross-section once §32.6 converges.
    It is the one threshold in either new lens set on judgement rather than on a percentile, and
    §43.4 flags it as such.
-5. **Point-in-time back-test of §42 and §43.** `available_from` was added specifically to make this
+5. **Point-in-time back-test of §42 and §43.** *Built for §43 on 2026-12-23 as §58, reaching back to 2016 rather than April 2026; first reading `NO_CLEAR_DIFFERENCE` on five years. §42 has no single verdict to group by and is not yet covered.* `available_from` was added specifically to make this
    possible (§32.2) — evaluate both lenses over every screening date since April 2026 using only
    filings public at each date. This is what stops their evidence clock starting at zero, and it is
    the only honest route into §38.10.
@@ -7216,3 +7216,124 @@ ValuationGapConfig}`, `fundamentals/AdjustedShareSeries`, `static/js/valuation-g
 `CLAUDE.md`, `BUGS.md`. **Not touched:** `IntrinsicValuationService`, `AnalystTargetPlausibility`,
 `StockValuationService`, `StockResearchService` and its prompt, `MultibaggerScheduler`,
 `MultibaggerScreenerService`, `SchemaMigrationRunner`, `DataHealth`, `DataCleanupScheduler`, `DashboardService`.
+
+---
+
+## 58. Lens Back-Test — "would the compounding record have picked better stocks?" ✅ Active (one-shot tool, 2026-12-23)
+
+**Classified under §40 before it was built.** Pillar: all seven, through the §43 lens it tests.
+Horizon: 1 and 3 years, the mandate's own. Coverage row: none, because it is a measurement of a
+lens, not a signal. Shadow: it changes no score, weight or verdict and writes nothing (§19, §20
+rule 9, Gotcha 27).
+
+### 58.1 The question, and why it could not wait
+
+The investor's goal is to identify businesses that compound over years. The pick score's forward
+record cannot answer that for a long time: on 18 Dec 2026 its picks trailed the Nifty by 4.25
+points at 180 days, the first picks reach 365 days in April 2027, and the significance check
+counted 4 independent periods against the 12 it needs (§38.10). Meanwhile 59% of the composite's
+weight is price behaviour (§40.2), and the lens that actually asks the long-term question, §43's
+track record, has never been measured at all.
+
+It can be measured on the past. §43 reads only annual accounts, and every stored year carries the
+day its filing became public (`available_from`, §32.2, Gotcha 100). So the lens can be asked as of
+any past date, using only what an investor could have read that day, and the answer checked
+against what the prices then did. This is §40.3 roadmap item 5, extended from "every screening
+date since April 2026" (which gives at most eight months of returns) back to 2016, which is the
+only way to get evidence at the mandate's horizon without waiting for it.
+
+### 58.2 The rule, fixed before the first run
+
+- **One formation date a year: 1 September.** March year-end accounts are due by the end of May
+  (SEBI LODR Reg 33(3)), so by September the latest year is public for nearly every company; a
+  year filed later is still refused by the next rule.
+- **Point in time.** On each date the lens reads only years with `available_from` on or before it.
+  A year whose filing date is unknown is treated as not yet public, never assumed public, because
+  the error would leak a result in the flattering direction.
+- **The comparison is inside the universe.** Proven compounders (`PROVEN_COMPOUNDER`) are compared
+  with the other measured stocks (`PARTIAL` + `NO`), and both are set beside the Nifty 50. The
+  universe is today's screening list, all survivors, so every group's absolute return is flattered;
+  comparing groups drawn from the same list mostly cancels that, comparing either with the index
+  does not.
+- **A year counts only with 5 priced stocks on each side.** A median of three is one company's story.
+- **Years are counted, never averaged** (Gotcha 103). `HELPED` needs compounders ahead in at least
+  70% of 5 or more counted years *and* a positive median gap; `HURT` is the mirror; anything else
+  is `NO_CLEAR_DIFFERENCE`; under 5 counted years is `TOO_FEW_YEARS`. The pinned case: a record
+  whose *mean* gap is +13 points because of one +80 year, but which led in only 4 of 6 years, reads
+  `NO_CLEAR_DIFFERENCE`.
+- **No significance language** (Gotcha 147). Stocks in one year move together, so the honest
+  sample is the count of non-overlapping years, reported as `independentPeriods` beside every
+  reading: one per counted year at 1 year, one per three years at 3 years.
+
+### 58.3 What it refuses
+
+- A missing price at either end is an absent observation, never a zero return, and is counted.
+- A window holding a one-day move outside 0.55x-1.9x is dropped and the symbol named. Price bands
+  cap most stocks at 20% a day; a move that size is a split or bonus the series was not adjusted
+  for, and measured across it a 1:1 bonus reads as a halving.
+- Under 5 years of public accounts on the date, §43 itself says `NOT_MEASURED`, and those stocks are
+  reported but never compared.
+
+### 58.4 Limits printed beside every reading
+
+Survivors only (companies delisted since are absent); price returns only, dividends excluded on both
+sides including the index; lender status read from today's classification; §43's 70% share is still
+a judgement (§43.4); and older filings often lack the balance sheet (§32.5), so early-year verdicts
+lean on the profit-and-loss checks.
+
+### 58.5 Cost and the broker limit it exposed
+
+Two paced Kite calls per screened symbol, about ten minutes, through the shared `DailyCandleCache`
+(Gotcha 97). **Kite serves at most 2,000 days of daily candles per request**, and every earlier
+caller asked for under two years, so the limit had never been reached: asked for in one piece, a
+2016-2026 window fails and the cache counted that exactly as it counts a stock with no history.
+`DailyCandleCache` now fetches in pieces of 1,999 days; an empty piece is a stock not yet listed,
+while a piece that throws fails the whole symbol, because keeping the rest would store an entry
+claiming to cover a stretch it does not.
+
+**API.** `POST /api/learning/lens-backtest?firstYear=2016`. Refused 14:00-15:30 on the same terms
+as a walk-forward review (409 with the reason), one run at a time, writes nothing.
+
+**Pinned by** `LensBacktestTest` (14) and `DailyCandleCacheChunkTest` (3).
+
+### 58.6 First run (2026-12-23): no consistent edge yet, on five years
+
+406 symbols priced back to August 2016 with no fetch failures; 45 lenders; no stored year lacked a
+filing date; 2 to 4 windows a year dropped for an unadjusted price jump.
+
+**The lens could not be asked before September 2021.** Every stock read `NOT_MEASURED` on the
+2016-2020 formation dates: the stored accounts mostly begin around FY2017-18 (median depth 8
+years), and §43 needs five years already filed. So the evidence covers one market regime, not a
+decade.
+
+1-year hold, median return by group (percent; excess over the Nifty 50 in brackets):
+
+| Formed | Nifty | Proven | Partial | No | Proven minus rest |
+|---|---|---|---|---|---|
+| Sep 2021 | +2.7 | +15.6 (+12.9), 8 stocks | -7.5, 9 | +60.2, 1 | +12.4 |
+| Sep 2022 | +10.8 | +18.9 (+8.1), 45 | +26.3, 96 | +31.8, 6 | -7.4 |
+| Sep 2023 | +29.8 | +41.1 (+11.2), 62 | +47.2, 174 | +76.0, 12 | -6.7 |
+| Sep 2024 | -2.4 | -9.9 (-7.5), 93 | -11.6, 182 | -13.0, 14 | +1.9 |
+| Sep 2025 | -2.3 | +1.8 (+4.1), 93 | -2.3, 200 | -0.7, 17 | +3.6 |
+
+**Reading: `NO_CLEAR_DIFFERENCE`.** Compounders led the other measured stocks in 3 of 5 years,
+median gap +1.9 points, 5 independent periods. 3-year hold: `TOO_FEW_YEARS` (3 counted years, all
+overlapping into 1 independent period); compounders trailed in two of them, by 19.4 points for
+Sep 2022 and 65.5 for Sep 2021, where the groups were 8 and 10 stocks.
+
+What it does and does not say:
+
+- **Proven compounders beat the Nifty in 4 of 5 years**, but so did the universe as a whole
+  (survivors, in a mid- and small-cap market), so that is not evidence for the lens.
+- **Against the rest of the list, the pattern is the textbook one for quality**: behind in the
+  2022-2024 rally, when weaker businesses ran hardest (the `NO` group led every rally year), and
+  ahead in the two falling years. Five years inside one regime cannot separate "quality protects
+  in a fall" from chance, and this run does not claim to.
+- **It does not support moving weight to the lens**, and it does not show the lens is useless.
+  Nothing changes (§38.10, Gotcha 27).
+
+**What would make the answer worth having: deeper accounts.** The archive carries annual filings
+back to about 2011 (Gotcha 72), and the backfill stops at `max-years: 10`. Five more years per
+symbol would let the lens be asked from 2016, roughly doubling the 1-year sample and giving the
+3-year horizon five or more counted years. That is about 1,900 more paced NSE requests, spread over
+the 11:30 batches, and is the investor's call, not a default.
