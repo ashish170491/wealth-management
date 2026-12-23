@@ -3,6 +3,7 @@ package com.example.trading.analyst;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Lookups for the research feed's stock-id map (SPEC §49.11). */
@@ -19,4 +20,7 @@ public interface BrokerSymbolRepository extends JpaRepository<BrokerSymbolEntity
     Optional<BrokerSymbolEntity> findByScid(String scid);
 
     long countByNseSymbolIsNotNull();
+
+    /** Every id resolved to a listing - the directory {@link FeedSubjectCheck} compares a note against (B-200). */
+    List<BrokerSymbolEntity> findByNseSymbolIsNotNull();
 }

@@ -18,6 +18,9 @@ public interface AnalystTargetRepository extends JpaRepository<AnalystTargetEnti
 
     List<AnalystTargetEntity> findBySymbolOrderByIssuedOnDesc(String symbol);
 
+    /** The rows a given target marked as revised - restored when that target is re-filed (B-200). */
+    List<AnalystTargetEntity> findBySupersededByTargetId(Long id);
+
     List<AnalystTargetEntity> findBySymbolInOrderByIssuedOnDesc(List<String> symbols);
 
     /**

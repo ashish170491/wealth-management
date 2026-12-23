@@ -881,6 +881,7 @@ Every job below carries `zone = "Asia/Kolkata"` and, unless the Guard column say
 - `POST /api/analyst/capture` — mine the stored headline feed now (DB-only, but it writes)
 - `POST /api/analyst/measure` — measure the open book now; **refused from 14:00 with a 409 carrying its reason**
 - `POST /api/analyst/unpriceable?symbol=` — close the open targets on a ticker that no longer trades (B-199); asks the broker first, loopback-only, refused from 14:00
+- `POST /api/analyst/refile?id=&symbol=` — move one hand-checked target from the wrong company to the right one (B-200); clears what was measured, reopens what it wrongly superseded; DB-only, loopback-only
 - `GET /api/valuation-gap?symbol=` — what today’s price requires of earnings against the business’s own record (§57): the record with its standard error, the FY2031 historical-trend comparison (only when reliable, never stored), the required-growth grid, and the stored reverse-DCF reading — three separate cards. 200 always, 404 only for a stock in no table. DB-only
 - `GET /api/valuation-gap/rules` / `/coverage` / `/snapshots?symbol=` — the rule table and fingerprint; the funnel by first failing gate plus the snapshot record’s counts; one stock’s stored validation rows. DB- or classpath-only
 - `POST /api/valuation-gap/snapshot` — capture the method-validation record now. Idempotent; **403 from any non-loopback address**, 409 with the reason when switched off or no complete screening date is within 5 days. `POST /challenge?symbol=` — the optional, off-by-default assumption challenger
@@ -4545,6 +4546,10 @@ gap, not something to derive.
 - `POST /api/analyst/unpriceable?symbol=` — close the open targets on a ticker that no longer trades
   (B-199). Asks the broker first and refuses with 409 if it still prices the symbol; 404 when none is
   open; loopback-only (403); refused from 14:00 on a trading day.
+- `POST /api/analyst/refile?id=&symbol=` — move one target the feed filed under the wrong company
+  to the company its note is about (B-200, §49.11). For a row a person has checked; never called
+  automatically. DB-only; loopback-only (403); 404 unknown id; 409 when the move would duplicate a
+  call or is a no-op; 422 for a rights-entitlement or partly-paid line.
 
 Both GETs are read on page load by **Track Record** (`accuracy.html`) — the analysts' record sits
 directly beneath the app's own, because it is the same question asked of someone else on the same
@@ -4619,6 +4624,35 @@ ships a display label truncated to ~15 characters ("AU Small Financ"), which mat
 tradingsymbol (`IG04` -> `IGL`), and `broker_symbol_map` keeps the answer permanently, **including
 a failure**: an id with no NSE listing is stored with a null symbol so it is never re-probed, and
 so "never asked" stays distinguishable from "asked, nothing there" (Gotcha 102).
+
+**The id is checked against the note before it is trusted (B-200, 2026-12-23).** The feed tags
+some notes with another company's id: "Buy Thyrocare Technologies" filed under Sandhar's, two
+Indian Oil notes under KIOCL's, a row carrying two companies' ids where the first one that
+resolved won (a Hikal note under ABB, four notes under Quess), and a note on a company filed
+under its rights-entitlement or partly-paid line. Each gives one company's target to another
+company's price, and the scoreboard counted the result: row 743 was a hit for ICICI Securities
+measured on Sandhar, and two wrong rows marked a house's genuine call as revised. Of 7,894 feed
+rows, **27 were on the wrong company or instrument**.
+Every note names its company twice, in its heading and in its PDF file name, so
+`FeedSubjectCheck` compares that with the feed's label for the id. Three rules, each measured
+on the whole ledger before it shipped:
+- **Among a row's own ids, the one the note names is used.** This is a choice between the feed's
+  own answers, not a guess, so every id on a row is now resolved rather than the first.
+- **A note is refused only on evidence it is another company**: its name matches the label of a
+  different id the feed itself knows. A name that matches nothing proves nothing, because renames
+  (Zomato under Eternal) and abbreviations (HPCL, IGL, MCX) read that way. On the rows on file
+  this refuses 9 notes, all wrong, and no genuine one.
+- **It refuses; it never re-files.** Re-filing to the best-matching label was measured to move
+  Tata Motors' notes to the demerged commercial-vehicle company and Kalpataru Projects to
+  Kalpataru Ltd: an old company name now belongs to someone else. A refused note is one lost
+  call; a wrongly re-filed one is a wrong record. A note whose only id is a temporary line is
+  refused too (judged on the symbol: "Aditya Birla Re" is Aditya Birla Real Estate).
+It is not exhaustive: a label that is only the ticker ("KIOCL") carries no name to compare. Rows
+already on file were moved one by one through `POST /api/analyst/refile`, from a hand-checked list
+(`scripts/b200-refile.sh`), which clears everything measured against the wrong stock and reopens
+what the wrong row had superseded. Supersession is then re-derived before re-measurement, which
+errs against the house: a moved call with a later call from the same house is filed as revised
+even if it would have reached its target first.
 
 **One house, one name.** The feed lists "Anand Rathi", "AnandRathi" and "Anand Rathi Financial
 Services" separately. Unmerged, one firm's record splits across three scoreboard rows, each below
