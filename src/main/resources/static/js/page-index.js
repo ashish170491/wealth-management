@@ -341,28 +341,36 @@ function accuracyPanel(a) {
 }
 
 /**
- * What the pick count actually is (Gotcha 88, SPEC 38.10).
+ * What the pick count actually is (Gotcha 88, Gotcha 92, SPEC 38.10, B-122).
  *
- * The live cell reads 4,979 picks at 90 days and an IC of 0.114 - just above the conventional
- * 0.10 "useful signal" line - which together read as overwhelming evidence. They are not. That
- * figure is roughly 82 screening dates times ~300 stocks whose returns move together, measured
- * over windows that share most of their days, so the number of INDEPENDENT readings is nearer
- * five, and the measured edge sits at about t=1.24, p=0.28. A four-figure row count is the exact
- * quantity SPEC 38 says never to read as a sample size, and the display gate here is
- * MIN_SAMPLE_FOR_DISPLAY = 10 - a row count, so it cannot catch this.
+ * The row count is ~300 stocks scored again every few days, over windows that share most of
+ * their days, so a five-figure count reads as overwhelming evidence when it is a handful of
+ * genuinely independent readings. Since 2026-12-18 the payload carries that handful -
+ * independentPeriods, from the latest RECORDED walk-forward review at this horizon - and this box
+ * prints it beside the count rather than describing it vaguely. It is read, never recomputed here,
+ * so the landing page and the Track Record page cannot disagree (Gotcha 85).
  *
- * The numbers stay on screen: they are real, they are just not yet distinguishable from luck,
- * and saying so IS the discipline. Hiding them would be the opposite lesson.
+ * The figures stay on screen: they are real, they are just not yet distinguishable from luck,
+ * and saying so IS the discipline. A null count means "no review recorded", never zero.
  */
 function sampleCaveat(a) {
   if (!a || missing(a.sampleSize)) return null;
+  const counted = !missing(a.independentPeriods) && !missing(a.periodsRequired);
+  const evidence = counted
+    ? `The app's own significance check (${shortDate(a.periodsReviewedOn)}) counts `
+      + `${num(a.independentPeriods)} independent ${a.independentPeriods === 1 ? 'period' : 'periods'} `
+      + `behind these figures, and it needs ${num(a.periodsRequired)} before it treats any `
+      + 'difference from the index as real. Until then, none of these three figures can be told '
+      + 'apart from luck. '
+    : 'No significance check has been recorded at this horizon yet, so how many independent '
+      + 'readings these figures rest on is not measured. Read them as early, not as proof. ';
   return el('div.info-box', { style: 'margin-top:10px;margin-bottom:0' },
     el('b', {}, 'Treat this as early, not proven.'),
     ' ',
     `Those ${num(a.sampleSize)} picks overlap heavily — the same stocks are scored again every `
-    + 'screening day, over periods that share most of their days — so the number of genuinely '
-    + 'independent readings behind these three figures is far smaller than the count suggests. '
-    + 'On the evidence so far this edge is not yet distinguishable from luck. ',
+    + 'screening day, over periods that share most of their days — so they are not '
+    + `${num(a.sampleSize)} separate tests. `
+    + evidence,
     el('a', { href: 'accuracy.html' }, 'Track Record shows the working'),
     '.');
 }

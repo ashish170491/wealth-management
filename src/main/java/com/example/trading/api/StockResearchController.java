@@ -151,6 +151,21 @@ public class StockResearchController {
             QuantitativeDiscoveryService.DiscoveryReport report = quantitativeDiscoveryReportService.runAndSendReport();
             long elapsed = System.currentTimeMillis() - start;
 
+            // B-201: with the picks switched off they are recorded for measurement and not shown -
+            // here either, or this endpoint would be the email by another route.
+            if (!quantitativeDiscoveryReportService.isActionable()) {
+                return ResponseEntity.ok(Map.of(
+                    "status", "MEASURED_NOT_SHOWN",
+                    "totalScanned", report.getTotalScanned(),
+                    "totalPassed", report.getTotalPassed(),
+                    "recorded", report.getOpportunities().size(),
+                    "elapsedMs", elapsed,
+                    "message", "Picks recorded for accuracy tracking and not emailed: these picks have "
+                        + "trailed the Nifty at 30 and 90 days (trading.discovery.actionable=false, "
+                        + "SPEC 12.3, B-201). Their record is on the Track Record page."
+                ));
+            }
+
             return ResponseEntity.ok(Map.of(
                 "status", "SUCCESS",
                 "totalScanned", report.getTotalScanned(),
