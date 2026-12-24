@@ -92,8 +92,6 @@ public class DailyCandleCache {
     public WarmResult warm(Collection<String> symbols, LocalDate from) {
         Set<String> unique = new LinkedHashSet<>(symbols == null ? List.of() : symbols);
         LocalDate to = LocalDate.now().plusDays(10);
-        String fromStr = from.format(ISO_DATE);
-        String toStr = to.format(ISO_DATE);
         long now = System.currentTimeMillis();
 
         int fetched = 0, reused = 0, widened = 0, failed = 0;
@@ -106,15 +104,13 @@ public class DailyCandleCache {
             }
             boolean isWiden = existing != null && !existing.covers(from);
             try {
-                List<Map<String, Object>> candles =
-                        marketDataService.getRecentCandles(symbol, "day", fromStr, toStr);
+                List<Map<String, Object>> candles = fetchChunked(symbol, from, to);
                 if (candles == null || candles.isEmpty()) {
                     failed++;
                     continue;
                 }
                 cache.put(symbol, new Entry(candles, from, System.currentTimeMillis()));
                 if (isWiden) widened++; else fetched++;
-                Thread.sleep(CALL_SPACING_MS);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 log.warn("Candle cache warm interrupted after {} symbols. The caller's sample is "
@@ -136,6 +132,69 @@ public class DailyCandleCache {
                 from, fetched, reused, widened, failed);
         return new WarmResult(unique.size(), fetched, reused, widened, failed);
     }
+
+    /**
+     * Fetch {@code [from, to]} in pieces no longer than {@link #MAX_DAYS_PER_REQUEST}.
+     *
+     * <p><b>Why.</b> Kite refuses a daily-candle request spanning more than 2,000 days, and the
+     * refusal arrives as an exception that {@link #warm} counted as "no usable candles", the
+     * same reading as a symbol that never traded. Every caller before the lens back-test (SPEC
+     * §58) asked for under two years, so the limit was never reached; a back-test from 2016 asks
+     * for nearly ten, and without this it would have reported every stock as having no history.
+     *
+     * <p>A piece that comes back empty is not a failure: a company that listed in 2021 has no
+     * candles in a piece covering 2016-2020, and its later pieces still count. A piece that
+     * <em>throws</em> fails the whole symbol, because keeping the other pieces would store an
+     * entry claiming to cover {@code from} while missing a stretch in the middle, and a return
+     * measured across that stretch would read whichever close lay nearest instead of none.
+     */
+    List<Map<String, Object>> fetchChunked(String symbol, LocalDate from, LocalDate to)
+            throws InterruptedException {
+        List<Map<String, Object>> all = new java.util.ArrayList<>();
+        LocalDate lastSeen = null;
+        LocalDate start = from;
+        while (!start.isAfter(to)) {
+            LocalDate end = start.plusDays(MAX_DAYS_PER_REQUEST - 1L);
+            if (end.isAfter(to)) end = to;
+            List<Map<String, Object>> piece = marketDataService.getRecentCandles(
+                    symbol, "day", start.format(ISO_DATE), end.format(ISO_DATE));
+            if (piece != null) {
+                for (Map<String, Object> c : piece) {
+                    LocalDate d = parseCandleDate(c.get("timestamp"));
+                    // Pieces abut, but a broker may include a boundary day in both: keep one.
+                    if (d != null && lastSeen != null && !d.isAfter(lastSeen)) continue;
+                    all.add(c);
+                    if (d != null) lastSeen = d;
+                }
+            }
+            Thread.sleep(CALL_SPACING_MS);
+            start = end.plusDays(1);
+        }
+        return all;
+    }
+
+    /**
+     * Every daily close held for a symbol, by date, or an empty map when nothing is cached.
+     *
+     * <p>For callers that walk a whole series (the lens back-test checks every day inside a
+     * window for a split the broker did not adjust). A copy, so the caller cannot alter the cache.
+     */
+    public java.util.NavigableMap<LocalDate, Double> dailyCloses(String symbol) {
+        java.util.TreeMap<LocalDate, Double> out = new java.util.TreeMap<>();
+        Entry entry = cache.get(symbol);
+        if (entry == null) return out;
+        for (Map<String, Object> candle : entry.candles()) {
+            LocalDate d = parseCandleDate(candle.get("timestamp"));
+            Object close = candle.get("close");
+            if (d != null && close instanceof Number n && n.doubleValue() > 0) {
+                out.put(d, n.doubleValue());
+            }
+        }
+        return out;
+    }
+
+    /** Kite's limit is 2,000 days for the daily interval; one day under it, inclusive. */
+    static final int MAX_DAYS_PER_REQUEST = 1999;
 
     /**
      * The daily close on {@code target}, or the most recent close within

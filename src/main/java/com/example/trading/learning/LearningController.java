@@ -70,6 +70,7 @@ public class LearningController {
     private final WeightVariantRegistry registry;
     private final WeightReviewService reviewService;
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.learning.validation.LensBacktestService lensBacktestService;
 
     /**
      * The pre-registered candidate set, with each variant's hypothesis and weights.
@@ -197,14 +198,48 @@ public class LearningController {
      * the Saturday screening window there is room. Afterwards the daily screening and the close
      * ramp own the budget.
      */
+    /**
+     * Would the compounding track record have picked better long-term stocks in the past?
+     * (SPEC §58.)
+     *
+     * <p>Asks the §43 lens on 1 September of every year from {@code firstYear}, using only annual
+     * reports already filed by then, and sets what each group's prices did over the next one and
+     * three years side by side. Two paced Kite calls per screened symbol, about ten minutes, so it
+     * is refused in the same window as a review and runs one at a time. Writes nothing.
+     */
+    @PostMapping("/lens-backtest")
+    public ResponseEntity<?> lensBacktest(@RequestParam(defaultValue = "2016") int firstYear) {
+        String refusal = kiteHeavyRefusal("A lens back-test costs two paced Kite calls per screened "
+                + "symbol (~10 minutes)");
+        if (refusal != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("refused", true, "reason", refusal));
+        }
+        if (firstYear < 2010 || firstYear > LocalDate.now().getYear()) {
+            return ResponseEntity.badRequest().body(Map.of("refused", true, "reason",
+                    "firstYear must be between 2010 and this year; got " + firstYear + "."));
+        }
+        Map<String, Object> out = lensBacktestService.run(firstYear);
+        if (out == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("refused", true, "reason",
+                    "A lens back-test is already running. It shares one broker budget, so a second "
+                            + "copy would only slow both down."));
+        }
+        return ResponseEntity.ok(out);
+    }
+
     private String kiteHeavyRefusal() {
+        return kiteHeavyRefusal("A walk-forward review costs roughly one paced Kite call per "
+                + "screened symbol (~2 minutes)");
+    }
+
+    private String kiteHeavyRefusal(String cost) {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
         if (marketHoursService.isSaturdayScreeningWindow()) return null;
         LocalTime t = now.toLocalTime();
         boolean contended = !t.isBefore(KITE_HEAVY_CUTOFF) && t.isBefore(KITE_HEAVY_RESUME);
         if (!contended) return null;
-        return String.format("Refused at %s IST. A walk-forward review costs roughly one paced "
-                        + "Kite call per screened symbol (~2 minutes), and the same ~2.9 requests "
+        return String.format("Refused at %s IST. " + cost + ", and the same ~2.9 requests "
                         + "per second gate feeds the 14:00 screening and the 15:05-15:28 jobs, "
                         + "which abort silently at 15:30 if starved. Run it before %s IST, after "
                         + "%s IST, or in the Saturday screening window.",
