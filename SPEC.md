@@ -2338,8 +2338,9 @@ score all need was supposed to arrive as a manual screener.in CSV per stock. It 
 
 **NSE still serves the archive.** B-017 moved financial-result *discovery* to the integrated-filing
 feed because `corporates-financial-results` stopped receiving **new** filings after Dec-2024. The
-endpoint was never withdrawn: it returns HTTP 200 with **13–14 annual filings per symbol** going
-back to 2011, each carrying its Ind-AS XBRL link. Those filings use the `in-bse-fin` taxonomy with
+endpoint was never withdrawn: it returns HTTP 200 with annual filings per symbol going back to
+2005, but **only those from FY2019 onward (FY2018 for some) carry a real XBRL file**; older entries
+have a placeholder link ending `/corporate/xbrl/-` (corrected 2026-12-24, §58.6). Those filings use the `in-bse-fin` taxonomy with
 `FourD`/`OneD`/`OneI` contexts — the taxonomy this parser was originally written for — so the
 backfill needed no new parsing, only a different way of listing what to parse.
 
@@ -3381,7 +3382,7 @@ where a new research feature is classified before it is designed (§20 rule 9).
 **Pre-listing companies sit outside every row above.** An IPO has no filings this app can read, so §45's structure read (fresh issue versus offer for sale, who filled the book) is a *management-quality tell* on the offer, not a pillar measurement, and it contributes nothing to any score. Post-listing, a new company enters the ordinary pillars as its filings arrive, on the §30.4 timetable.
 
 **The binding constraint under all of this is `annual_fundamentals` depth.** A decade-long
-compounding read needs a decade of rows. The NSE archive reaches 2011 (§32.5) but the backfill is
+compounding read needs a decade of rows. The NSE archive's readable filings reach only FY2018-19 (§32.5, §58.6), and the backfill is
 per-symbol and manual today, so most of the universe has three years or fewer. That is why 40.3
 puts backfill first: the two missing pillars are both computed from that table.
 
@@ -7332,8 +7333,14 @@ What it does and does not say:
 - **It does not support moving weight to the lens**, and it does not show the lens is useless.
   Nothing changes (§38.10, Gotcha 27).
 
-**What would make the answer worth having: deeper accounts.** The archive carries annual filings
-back to about 2011 (Gotcha 72), and the backfill stops at `max-years: 10`. Five more years per
-symbol would let the lens be asked from 2016, roughly doubling the 1-year sample and giving the
-3-year horizon five or more counted years. That is about 1,900 more paced NSE requests, spread over
-the 11:30 batches, and is the investor's call, not a default.
+**What would make the answer worth having: more years, and only time supplies them.** NSE's
+archive lists annual results back to 2005, but only filings from FY2019 onward (FY2018 for some
+companies) carry a machine-readable XBRL file. Every older entry has a placeholder link ending
+`/corporate/xbrl/-` (checked on RELIANCE, 2026-12-24: 39 listed filings, 11 readable). The
+backfill's `max-years: 10` cap was therefore never what limited depth, and raising it adds nothing.
+Two further limits follow from the filings themselves. Stored history starts around FY2018-19 for
+the whole universe, so the five-year minimum is first met for formation dates in 2021-2023. And
+the balance-sheet lines (equity, borrowings) start at FY2023, because the older results filings
+carry the profit and loss only (checked on eight large caps). Each September adds one counted
+year. Accounts before FY2018 exist only as PDFs or third-party renderings (the §32.1 CSV import),
+and keying them in for ~400 stocks is out of proportion to what a few more years would show.
