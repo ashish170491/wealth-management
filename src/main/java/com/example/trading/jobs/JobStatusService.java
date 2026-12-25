@@ -335,8 +335,10 @@ public class JobStatusService {
         out.add("'Missed' is called only when the app was demonstrably running. It counts as running from its start "
                 + "to the last time any job finished (or a clean shutdown), so a fire just after a silent crash "
                 + "reads 'app not running' - this page errs toward under-reporting misses, never toward false ones.");
-        out.add("There is no market-holiday calendar in this app. On a holiday the jobs still run if the app is "
-                + "started, and their results reflect a closed market.");
+        out.add("Holidays come from NSE's published list (B-204), which this app holds for "
+                + com.example.trading.scheduler.NseHolidayCalendar.coveredYears() + ". On a listed holiday every "
+                + "job skips. A closure NSE announces at short notice, or any day in a year the list does not "
+                + "cover, is treated as a trading day: the jobs run and their results reflect a closed market.");
         return out;
     }
 }

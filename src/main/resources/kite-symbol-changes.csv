@@ -1,0 +1,19 @@
+# Ticker changes Kite cannot see, checked by hand against NSE's equity list. Read by SymbolChanges (B-206).
+#
+# RENAMED: the same company still trading under a new ticker - same ISIN, and no bonus, split or
+#   demerger at the change, so its old and new prices are one series. Every lookup of the old
+#   ticker is answered by the new one. Both conditions are required: a ticker that changed with a
+#   demerger is NOT a rename here, because the new ticker carries only part of what the old share
+#   was worth, and a return measured on it alone would show a fall that never happened.
+# RETIRED: no single ticker carries the old share any more (delisted, merged away, or renamed with
+#   a demerger). Lookups return "no price" at once, without asking Kite, and log one INFO line
+#   instead of an ERROR on every run. The rows that reference it are kept, never moved.
+#
+# Never add a row on a guess (Gotcha 14): a wrong mapping is a wrong company analysed. Evidence is
+# NSE's EQUITY_L.csv (symbol, name, ISIN, listing date) as fetched on the date given.
+old,new,kind,isin,evidence
+NSE:ICICIPRULI,NSE:ICICILIFE,RENAMED,INE726G01019,EQUITY_L.csv 2026-12-25: ICICILIFE (ICICI Life Insurance Limited) carries ISIN INE726G01019 and the 29-SEP-2016 listing date; ICICIPRULI is gone. Stored prices run on without a step (446-460 on 13-14 Oct 2026; 428 on 22 Oct).
+NSE:HEG,,RETIRED,INE545A01024,EQUITY_L.csv 2026-12-25: INE545A01024 now trades as HEGAM (HEG Advanced Materials) and the graphite business was demerged as HEGRAPHITE (new ISIN INE0Y9J01020; listed 27-NOV-2026). No single ticker carries the old HEG share.
+NSE:GUJGASLTD,,RETIRED,INE844O01030,EQUITY_L.csv 2026-12-25: INE844O01030 now trades as GUJENERGY (Gujarat Energy) and GSPL Transmission was listed separately on 30-SEP-2026 (GSPLTRANS). No single ticker carries the old Gujarat Gas share.
+NSE:GSPL,,RETIRED,,EQUITY_L.csv 2026-12-25: GSPL is no longer in NSE's equity list.
+NSE:JBCHEPHARM,,RETIRED,,EQUITY_L.csv 2026-12-25: JBCHEPHARM is no longer in NSE's equity list.

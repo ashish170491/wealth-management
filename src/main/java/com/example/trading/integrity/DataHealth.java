@@ -1,5 +1,7 @@
 package com.example.trading.integrity;
 
+import com.example.trading.scheduler.NseHolidayCalendar;
+
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -7,6 +9,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The rule table behind the data-health screen (SPEC 44). Pure: no repository, no clock of
@@ -317,7 +320,10 @@ public final class DataHealth {
     static boolean isRunDay(ScheduleSpec spec, LocalDate day) {
         DayOfWeek d = day.getDayOfWeek();
         if (d == DayOfWeek.SATURDAY) return spec.saturday();
-        return d != DayOfWeek.SUNDAY;
+        if (d == DayOfWeek.SUNDAY) return false;
+        // A weekday NSE trading holiday has no run due: every job skips on it (B-204). The
+        // Saturday carve-out is unaffected - it never depended on the exchange being open.
+        return !NseHolidayCalendar.isHoliday(day);
     }
 
     /**
@@ -381,9 +387,10 @@ public final class DataHealth {
             return new Finding("freshness", spec.label(), Severity.WATCH,
                     "One session behind",
                     "The newest row is from " + newest + " and one more run was due by now. "
-                    + "This app has no market-holiday calendar, so a closed exchange and a "
-                    + "missed job look identical here. Check whether the market was open; if it "
-                    + "was, look for " + spec.job() + " in logs/trading-app.log.",
+                    + "NSE's holiday list counts every day in between as a trading day, but a "
+                    + "closure announced at short notice would look identical here, which is why "
+                    + "one session is only worth a look. If the market was open, look for "
+                    + spec.job() + " in logs/trading-app.log.",
                     figure);
         }
 
@@ -624,6 +631,46 @@ public final class DataHealth {
                 "The theme map was read against current policy " + days + " days ago. It has no "
                 + "schedule and no writer, so this date moves only when somebody edits the file.",
                 figure);
+    }
+
+    /** From this month on, the coming year's holiday list is expected to be in the file. */
+    static final int HOLIDAY_LIST_DUE_MONTH = 11;
+
+    /**
+     * Whether the NSE holiday list covers the days ahead (B-204). Never PROBLEM: a missing year
+     * makes the app run its jobs on holidays, which is how it behaved before the list existed -
+     * duplicate rows, not lost ones. It is WATCH because nothing in the app can add the list: NSE
+     * publishes it once a year and somebody has to copy it in.
+     */
+    public static Finding holidayCalendar(Set<Integer> coveredYears, LocalDate fetchedOn, LocalDate today) {
+        String check = "calendar";
+        String subject = "NSE holiday list";
+        int year = today.getYear();
+        String figure = "covers " + (coveredYears == null || coveredYears.isEmpty()
+                ? "no years" : coveredYears.toString().replaceAll("[\\[\\]]", ""));
+        boolean thisYear = coveredYears != null && coveredYears.contains(year);
+        boolean nextYear = coveredYears != null && coveredYears.contains(year + 1);
+        String how = " Copy it from NSE (Resources > Exchange Communication > Holidays, equity segment) "
+                + "into src/main/resources/nse-trading-holidays.csv and add the year to its COVERS line.";
+
+        if (!thisYear) {
+            return new Finding(check, subject, Severity.WATCH, "No holidays known for " + year,
+                    "The holiday list does not cover " + year + ", so every weekday counts as a trading "
+                    + "day: on an exchange holiday the jobs run against a closed market, write a "
+                    + "screening dated the holiday on the previous day's prices, and record every pick "
+                    + "a second time." + how, figure);
+        }
+        if (today.getMonthValue() >= HOLIDAY_LIST_DUE_MONTH && !nextYear) {
+            return new Finding(check, subject, Severity.WATCH, (year + 1) + " is not in the list yet",
+                    "NSE usually publishes the coming year's holidays in December. Until " + (year + 1)
+                    + " is in the file, its holidays will be treated as trading days from 1 January."
+                    + how, figure);
+        }
+        return new Finding(check, subject, Severity.OK, "Covers " + year
+                        + (nextYear ? " and " + (year + 1) : ""),
+                "On a listed holiday every scheduled job skips, so no screening, pick or email is dated "
+                + "a day the market was shut. Copied from NSE" + (fetchedOn == null ? "" : " on " + fetchedOn)
+                + ". A closure NSE announces at short notice is not in it.", figure);
     }
 
     /** Whether the multi-year lenses have enough accounts to say anything yet. */

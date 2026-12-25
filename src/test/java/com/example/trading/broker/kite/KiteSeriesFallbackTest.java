@@ -80,15 +80,17 @@ class KiteSeriesFallbackTest {
     }
 
     @Test
-    @DisplayName("A symbol no board answers (a rename like HEG -> HEGAM) is tried once per session, never replaced by a guess")
+    @DisplayName("A symbol no board answers, and nobody has checked, is tried once per session, never replaced by a guess")
     void deadSymbolIsNotRetriedOrGuessed() {
+        // A made-up pair: this test is about a ticker NOT in kite-symbol-changes.csv. HEG used to
+        // be the example; it is now a checked RETIRED row (B-206), pinned in KiteSymbolChangesTest.
         List<String> asked = Collections.synchronizedList(new ArrayList<>());
-        KiteBrokerClient kite = kiteKnowing(Set.of("NSE:HEGAM"), asked);
-        assertThat(dataOf(kite.getQuote("NSE:HEG"))).isEmpty();
-        assertThat(asked).doesNotContain("NSE:HEGAM");     // a different ticker is a different company to this code
+        KiteBrokerClient kite = kiteKnowing(Set.of("NSE:OLDCONEW"), asked);
+        assertThat(dataOf(kite.getQuote("NSE:OLDCO"))).isEmpty();
+        assertThat(asked).doesNotContain("NSE:OLDCONEW");  // a different ticker is a different company to this code
         asked.clear();
-        kite.getQuote("NSE:HEG");
-        assertThat(asked).containsExactly("NSE:HEG");     // remembered as unresolvable: one call, not six
+        kite.getQuote("NSE:OLDCO");
+        assertThat(asked).containsExactly("NSE:OLDCO");   // remembered as unresolvable: one call, not six
     }
 
     @Test

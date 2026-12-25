@@ -114,7 +114,11 @@ public class JobRunRecorder implements ObservationHandler<ScheduledTaskObservati
             row.setFinishedAt(now);
             row.setDurationMs(Duration.between(row.getStartedAt(), now).toMillis());
             row.setOutcome(signals.outcome().name());
-            row.setReason(signals.reason());
+            String reason = signals.reason();
+            if (JobOutcome.WINDOW_SKIP_REASON.equals(reason)) {
+                reason = JobOutcome.windowSkipReason(row.getStartedAt().toLocalDate());
+            }
+            row.setReason(reason);
             row.setErrorsLogged(run.errorsLogged);
             row.setWarningsLogged(run.warningsLogged);
             row.setFirstError(run.firstError);
