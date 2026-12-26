@@ -97,6 +97,13 @@ public void scheduledThing() {
 
 `MarketHoursService.isMarketOpen()` ([MarketHoursService.java](src/main/java/com/example/trading/scheduler/MarketHoursService.java)) checks weekday + 09:15–15:30 IST in one call. The guard is cheap (no I/O) and centralises the rule — if §3.4 ever changes, only this one method needs editing. Never inline the time-of-day check in a scheduler body; always delegate.
 
+**NSE trading holidays (B-204, 2026-12-25).** The rule also returns false all day on a date NSE publishes as an equity-segment trading holiday, so on a holiday every scheduled job skips without being edited, and the jobs page names the holiday as the skip reason. Before this the app ran every job on a holiday if it was started (the 09:00 task does start it): a screening dated the holiday on the previous day's prices, every pick recorded twice, the usual emails. The list is [nse-trading-holidays.csv](src/main/resources/nse-trading-holidays.csv), copied from NSE's holiday-master API (`/api/holiday-master?type=trading&year=<year>`, segment CM) and read by `NseHolidayCalendar`. Three rules:
+- **It holds only what NSE published.** A year the file does not list on its `COVERS` line counts every weekday as a trading day. Wrongly calling a trading day closed skips every job for a day, while running on a holiday only adds duplicate rows, so the list never guesses. A closure NSE announces at short notice is not in it until someone adds it.
+- **Somebody must add each year.** NSE publishes the coming year's list around mid-December. The Data Health screen (§44) shows WATCH from 1 November when next year is missing, and never PROBLEM, because the failure is the pre-B-204 behaviour, not lost data.
+- **The Saturday window ignores it.** The weekly screening never depended on the exchange being open, so a Saturday holiday (21 Mar 2026, for example) still screens.
+
+The Windows start task still starts the app on a holiday; it simply idles. DataHealth's freshness rule no longer counts a weekday holiday as a session a job owed.
+
 **Codebase audit on 2026-05-10/11** added this guard to **every** `@Scheduled` method in the codebase (52 at the time; **29** remain after the 2026-05-24, 2026-08-28 and 2026-09-03 removals and the 2026-09-12 deletion of the market-impact daily summary — see §15. The macro ingest (§48.9) adds none: it runs only when the investor presses the button). The one method without it is `TokenManagementService.dailyTokenRefresh` (09:45 MON-FRI): it fires inside the window and is the recovery path for the startup login, so guarding it would only stop it doing the one thing it exists for. It is not a precedent for new schedulers. (`KiteInstrumentsService.scheduledRefresh`, the other pre-market exception, was deleted on 2026-09-03.)
 
 **Scheduler executor — multi-threaded (B-014, 2026-05-23).** `@Scheduled` jobs run on a 4-thread `TaskScheduler` ([SchedulingConfig.java](src/main/java/com/example/trading/config/SchedulingConfig.java)), not Spring's single-threaded default. This matters *because of* the `isMarketOpen()` guard above: with one thread, a long-running scan (multibagger/holdings, 14+ min) in the packed 15:00–15:30 window serialised the later jobs behind it and pushed them past 15:30, where the guard then silently aborted them — on Fri 2026-05-22 the 15:22 recommendation-outcome update, 15:25 accuracy email, and 15:28 tax-lot capture were all starved. The pool is intentionally small (4) so several Kite-heavy scans never run in parallel and trip the broker 429 limit. **Residual hazard**: starvation is far less likely but not impossible if all 4 threads are simultaneously occupied by long scans — keep heavy scans staggered (they already are), and treat the 15:20–15:30 slot as reserved for lightweight jobs.
@@ -760,7 +767,11 @@ a single day of forward return on record.
 NSE:STLTECH and NSE:MTARTECH each return `{status=success, data={}}` from `/quote`, Gotcha 14's
 signature for a tradingsymbol the broker does not recognise, while every other symbol in the same
 pass resolved. All four are real, liquid companies, so the likely cause is a tradingsymbol change
-the app has not picked up — and Gotcha 14 forbids guessing a replacement. They are left in place
+the app has not picked up — and Gotcha 14 forbids guessing a replacement. *(Since B-206, 2026-12-25,
+a ticker change checked by hand against NSE's equity list is recorded in `kite-symbol-changes.csv`:
+a rename with the same ISIN and no demerger is priced under its new ticker, anything else is RETIRED
+and answers "no price" without asking Kite. HEG is RETIRED there, because its ISIN trades as HEGAM
+while the graphite business was demerged as HEGRAPHITE in Nov 2026.)* They are left in place
 rather than removed: deleting them would make §51.3's gap list say *"add these"* about stocks the
 app cannot reach, which is a worse claim than the cost of four failed lookups a run.
 
@@ -1076,7 +1087,7 @@ All JSON/audit text fields use `@Column(columnDefinition = "TEXT")`, **not** `@L
 | Morning briefing generation | < 30 s end-to-end |
 | Deep research API | < 20 s (web fetches are the bottleneck) |
 | Portfolio drift calculation | < 2 s for ≤ 100 holdings |
-| Broker API retry | 3 attempts, exponential backoff (reactive `Retry.backoff(2, 1s..8s)`) |
+| Broker API retry | Network errors, 401 and 429: 5 attempts, 0.75-8 s backoff. 502/503/504 on a **read**: 2 retries, 1-4 s (B-205). A write is never retried on a gateway failure, since it may already have been carried out. |
 | AI call retry | Same policy; errors return `""` so reports degrade gracefully |
 | Log retention | 10 MB rolling, 100 MB total, 1-day window |
 | Token refresh | Automatic via TOTP, zero manual intervention |
@@ -3645,10 +3656,11 @@ screen the reader opens deliberately, never a strip on every page.
 
 ### 44.3 Four rules the implementation must keep
 
-1. **A run this app cannot distinguish from a market holiday is never a PROBLEM.** There is no
-   holiday calendar in the JVM, so one missing session and a closed exchange are the same
-   observation. One session behind is a WATCH that says so; two is a problem, because the market
-   is rarely shut twice running and the reader can check that in a second. A channel that cries
+1. **A run this app cannot distinguish from a market holiday is never a PROBLEM.** Since B-204 the
+   app holds NSE's published holiday list (§3.4), and a listed holiday is not a session any job
+   owed. A closure announced at short notice is still not in it, so one missing session remains
+   the same observation as a closed exchange. One session behind is a WATCH that says so; two is a
+   problem, because the market is rarely shut twice running and the reader can check that in a second. A channel that cries
    wolf several times a year is how the next real alarm gets ignored.
 2. **A known cause has an expiry date.** `KNOWN_ZERO` carries the bug id *and* the date its fix
    shipped. A screening run later than the fix that still reads zero is escalated to a PROBLEM
@@ -3692,7 +3704,8 @@ it matters. **A check that could not run is shown in amber**, so a briefing with
 
 **Measured false-alarm rate:** replayed over the 79 screenings with a coverage row, rule 1 fires on
 17 of 17 outage runs and 0 of 62 healthy ones, whose lowest reading was 94%. Rule 2 has no such
-history; a holiday of two sessions or more would trip it, and the box says so.
+history; an unannounced closure of two sessions or more would trip it (listed NSE holidays no longer
+can, B-204), and the box says so.
 
 The rule is `OutageNotice` (pure). The briefing reads the findings through the `DataHealthChecks`
 port, which the dashboard implements, so the email and the screen use one set of findings. It
@@ -5760,8 +5773,8 @@ two keys rather than one):
 Stamp the strip with `nav_date` and a Monday pull reads *"3 days ago"* and the reader concludes the
 job is broken. Stamp the figures with `last_pulled_at` and Thursday's NAV is labelled as today's.
 A market holiday moves one and not the other, which is the third reason they cannot be merged.
-**An unchanged `nav_date` between two pulls is not an error** — there is no NSE holiday calendar in
-this JVM (Gotcha 106a).
+**An unchanged `nav_date` between two pulls is not an error** — the NSE holiday list (§3.4, B-204)
+stops the job on an exchange holiday, but AMFI's own non-publication days are not on it.
 
 **The month-end backfill gets no freshness key, deliberately** (§52.7, Gotcha 125). Amber on the
 `nav.js` strip means *a job that should have run has not*, and that claim is simply false for a table
@@ -6848,8 +6861,9 @@ empty, because every row carries its own run times.
 
 The per-job manual POST triggers (for example `POST /api/trading/holdings/refresh`) do the same work
 outside the scheduler and leave no row; only a re-run from this page (§56.9) is recorded. Errors
-logged on other threads are not counted. "Succeeded" says nothing about output. There is no holiday
-calendar. All four limits are printed on the page.
+logged on other threads are not counted. "Succeeded" says nothing about output. Holidays come from
+NSE's published list (§3.4, B-204), so a closure announced at short notice reads as a trading day.
+All four limits are printed on the page.
 
 ### 56.9 Re-running a job that went wrong (2026-10-13)
 

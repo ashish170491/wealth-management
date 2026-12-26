@@ -10,7 +10,8 @@ import java.time.ZonedDateTime;
 
 /**
  * Service to check if the Indian stock market is currently open.
- * Market Hours: 09:15 to 15:30 IST.
+ * Market Hours: 09:15 to 15:30 IST, Monday to Friday, closed on NSE trading holidays
+ * ({@link NseHolidayCalendar}, B-204).
  */
 @Service
 public class MarketHoursService {
@@ -43,8 +44,24 @@ public class MarketHoursService {
         if (dayOfWeek >= 6) { // 6 = Saturday, 7 = Sunday
             return false;
         }
+        // An NSE trading holiday is closed all day (B-204). Every scheduled method calls
+        // isMarketOpen() first, so this one line is what stops a holiday writing a screening
+        // dated the holiday on the previous day's prices and recording every pick again.
+        if (NseHolidayCalendar.isHoliday(ist.toLocalDate())) {
+            return false;
+        }
         LocalTime t = ist.toLocalTime();
         return !t.isBefore(MARKET_OPEN) && !t.isAfter(MARKET_CLOSE);
+    }
+
+    /**
+     * True on a weekday that is not an NSE trading holiday. Pure. A year the holiday file does not
+     * cover counts every weekday as a trading day - the app's behaviour before B-204 - because
+     * wrongly calling a trading day closed would skip every job for a day.
+     */
+    public static boolean isTradingDay(java.time.LocalDate day) {
+        int dayOfWeek = day.getDayOfWeek().getValue();
+        return dayOfWeek < 6 && !NseHolidayCalendar.isHoliday(day);
     }
 
     /**

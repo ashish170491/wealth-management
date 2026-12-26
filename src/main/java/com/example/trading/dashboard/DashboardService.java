@@ -293,6 +293,11 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
         findings.add(DataHealth.themeMapVintage(
                 com.example.trading.universe.theme.UniverseThemes.reviewedOn(), now.toLocalDate()));
 
+        // 2d. Does NSE's holiday list cover the days ahead? Classpath read (B-204).
+        findings.add(DataHealth.holidayCalendar(
+                com.example.trading.scheduler.NseHolidayCalendar.coveredYears(),
+                com.example.trading.scheduler.NseHolidayCalendar.fetchedOn(), now.toLocalDate()));
+
         // 3. Do the multi-year lenses have accounts to read, and is the queue still moving?
         var depth = quietly("dataHealth.historyDepth", () -> null,
                 fundamentalsBackfillService::coverage);

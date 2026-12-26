@@ -125,10 +125,25 @@ public class KiteBrokerClient implements BrokerClient {
         // the same company on a different board - never a guess at a different company, which is
         // what Gotcha 14 forbids. Whichever form answers is aliased back to the requested key, so
         // callers reading data.get(symbol) keep working unchanged.
+        // A ticker NSE retired or renamed, checked by hand (B-206). Retired: answer "no price" now,
+        // with no Kite call and no ERROR. Renamed: ask for the new ticker and answer under the old.
+        SymbolChanges.Change change = SymbolChanges.lookup(symbol);
+        if (change != null && change.retired()) {
+            if (unresolvableQuoteSymbols.add(symbol)) {
+                log.info("{} is a retired ticker (kite-symbol-changes.csv): no price, Kite not asked. {}",
+                        symbol, change.evidence());
+            }
+            Map<String, Object> none = new java.util.HashMap<>();
+            none.put("status", "success");
+            none.put("data", new java.util.HashMap<String, Object>());
+            return none;
+        }
+        String lookupAs = change != null ? change.newSymbol() : symbol;
+
         String cached = resolvedQuoteSymbol.get(symbol);
         java.util.List<String> candidates = cached != null ? java.util.List.of(cached)
-                : unresolvableQuoteSymbols.contains(symbol) ? java.util.List.of(symbol)
-                : seriesCandidates(symbol);
+                : unresolvableQuoteSymbols.contains(symbol) ? java.util.List.of(lookupAs)
+                : seriesCandidates(lookupAs);
 
         Map<String, Object> first = null;
         for (String querySymbol : candidates) {
@@ -138,8 +153,13 @@ public class KiteBrokerClient implements BrokerClient {
                 if (!querySymbol.equals(symbol)) {
                     aliasQuote(result, querySymbol, symbol);
                     if (resolvedQuoteSymbol.putIfAbsent(symbol, querySymbol) == null) {
-                        log.info("Kite quotes {} as {} - the stock is on a different NSE series board "
-                                + "(-BE/-BZ = trade-to-trade surveillance, -SM/-ST = SME, -RR/-IV = REIT/InvIT units). B-169, B-199.", symbol, querySymbol);
+                        if (change != null) {
+                            log.info("Kite quotes {} as {} - NSE renamed the ticker; same company, same ISIN "
+                                    + "{} (kite-symbol-changes.csv, B-206).", symbol, querySymbol, change.isin());
+                        } else {
+                            log.info("Kite quotes {} as {} - the stock is on a different NSE series board "
+                                    + "(-BE/-BZ = trade-to-trade surveillance, -SM/-ST = SME, -RR/-IV = REIT/InvIT units). B-169, B-199.", symbol, querySymbol);
+                        }
                     }
                 }
                 return result;
@@ -163,9 +183,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 response -> response.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Quote fetch failed for {} with status {}: {}", symbol,
+                                    logHttpFailure(response.statusCode(), "Quote fetch failed for {} with status {}: {}", symbol,
                                             response.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Quote fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(response.statusCode().value(), "Quote fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class)
                         .map(response -> {
@@ -231,9 +251,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 response -> response.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Historical fetch failed for {}({}) with status {}: {}", symbol, token,
+                                    logHttpFailure(response.statusCode(), "Historical fetch failed for {}({}) with status {}: {}", symbol, token,
                                             response.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Historical fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(response.statusCode().value(), "Historical fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class)
                         .map(response -> {
@@ -296,6 +316,13 @@ public class KiteBrokerClient implements BrokerClient {
                         + seriesCandidates(s) + " (keys in response: "
                         + (data == null ? "none" : data.keySet()) + ")");
             } catch (Exception e) {
+                // A ticker known to be retired is a fact on file, not a failure (B-206): getQuote
+                // already said so once at INFO. An ERROR here would mark every job that still
+                // prices an old row "completed with errors" on every run, for ever.
+                SymbolChanges.Change change = SymbolChanges.lookup(s);
+                if (change != null && change.retired()) {
+                    throw new RuntimeException(s + " is a retired ticker with no price (B-206)", e);
+                }
                 // ONE line per failure, naming the symbol (B-169): this used to log two ERRORs, the
                 // first with no ticker in it, so the jobs page quoted "Token resolution failed.
                 // Available keys in response: []" and counted every dead symbol twice.
@@ -325,9 +352,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 response -> response.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Margins fetch failed with status {}: {}",
+                                    logHttpFailure(response.statusCode(), "Margins fetch failed with status {}: {}",
                                             response.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Margins fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(response.statusCode().value(), "Margins fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class)
                         .map(response -> {
@@ -352,9 +379,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Positions fetch failed with status {}: {}",
+                                    logHttpFailure(resp.statusCode(), "Positions fetch failed with status {}: {}",
                                             resp.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Positions fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(resp.statusCode().value(), "Positions fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class))
                 .block();
@@ -402,9 +429,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Holdings fetch failed with status {}: {}",
+                                    logHttpFailure(resp.statusCode(), "Holdings fetch failed with status {}: {}",
                                             resp.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Holdings fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(resp.statusCode().value(), "Holdings fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class))
                 .block();
@@ -450,9 +477,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("MF holdings fetch failed with status {}: {}",
+                                    logHttpFailure(resp.statusCode(), "MF holdings fetch failed with status {}: {}",
                                             resp.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException(
+                                    return Mono.error(new KiteHttpException(resp.statusCode().value(),
                                             "MF holdings fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class))
@@ -592,28 +619,38 @@ public class KiteBrokerClient implements BrokerClient {
         // 5 attempts up to 8 s backoff with jitter — sized for burst scans (e.g. multibagger
         // screening of ~90 symbols in quick succession) where Kite's per-second cap fires
         // 429s on the back of the burst. Old config (3 attempts / 2 s cap) gave up too soon.
-        return action.retryWhen(
+        // Gateway failures (502/503/504 on a read, B-205) get their own, shorter budget: two
+        // retries. They are usually one crowded second at Kite, so one retry nearly always lands;
+        // a longer budget would turn a real Kite outage into a 300-stock screening that waits
+        // half a minute per stock and runs into the afternoon jobs (B-014). Rate limits and
+        // network errors keep the five attempts below.
+        Mono<T> gatewayRetried = action.retryWhen(
+                Retry.backoff(GATEWAY_RETRIES, Duration.ofSeconds(1))
+                        .maxBackoff(Duration.ofSeconds(4))
+                        .jitter(0.5)
+                        .filter(KiteBrokerClient::isGatewayRetry)
+                        .onRetryExhaustedThrow((spec, signal) -> signal.failure())
+                        .doBeforeRetry(signal -> log.warn("Kite gateway did not answer ({}). Retry {} of {}.",
+                                statusOf(signal.failure()), signal.totalRetries() + 1, GATEWAY_RETRIES)));
+        return gatewayRetried.retryWhen(
                 Retry.backoff(5, java.time.Duration.ofMillis(750))
                         .maxBackoff(java.time.Duration.ofSeconds(8))
                         .jitter(0.5)
                         .filter(error -> {
-                            // Retry on 401 Unauthorized or 429 Too Many Requests
-                            if (error instanceof WebClientResponseException) {
-                                WebClientResponseException wcre = (WebClientResponseException) error;
-                                return wcre.getStatusCode() == HttpStatus.UNAUTHORIZED ||
-                                        wcre.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS;
-                            }
-                            // Also retry on network/DNS errors
-                            if (error instanceof org.springframework.web.reactive.function.client.WebClientRequestException) {
+                            // Gateway failures were already retried above; do not spend this budget on them too.
+                            boolean retry = isRetryable(error) && !isGatewayRetry(error);
+                            if (retry && error instanceof org.springframework.web.reactive.function.client.WebClientRequestException) {
                                 log.warn("Network error encountered: {}. Will retry...", error.getMessage());
-                                return true;
                             }
-                            return false;
+                            return retry;
                         })
+                        // Hand the caller the real failure, not "Retries exhausted: 5/5": callers
+                        // log e.getMessage(), and the wrapper's message names no cause at all
+                        // (the 22 Dec holdings sync logged exactly that and nothing else).
+                        .onRetryExhaustedThrow((spec, signal) -> signal.failure())
                         .doBeforeRetry(retrySignal -> {
                             Throwable failure = retrySignal.failure();
-                            boolean rateLimited = failure instanceof WebClientResponseException ex
-                                    && ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS;
+                            boolean rateLimited = Integer.valueOf(429).equals(statusOf(failure));
                             log.warn("Retrying request. Attempt {} of 5{}. Error: {}",
                                     retrySignal.totalRetries() + 1,
                                     rateLimited ? " (rate-limited)" : "",
@@ -625,10 +662,85 @@ public class KiteBrokerClient implements BrokerClient {
     }
 
     private boolean isUnauthorized(Throwable throwable) {
-        if (throwable instanceof WebClientResponseException ex) {
-            return ex.getStatusCode() == HttpStatus.UNAUTHORIZED;
+        return Integer.valueOf(401).equals(statusOf(throwable));
+    }
+
+    /**
+     * Whether a failed Kite call is worth another attempt (B-205). Pure.
+     *
+     * <ul>
+     *   <li>A network or DNS failure: the request may never have left, as before.</li>
+     *   <li>401 and 429: 429 means Kite refused without doing anything, so asking again is safe.</li>
+     *   <li>502, 503 and 504: Kite's gateway failed to answer. Retried only when the failure is a
+     *       {@link KiteHttpException}, which only the read calls raise. A write (place, exit,
+     *       cancel or modify an order) that timed out at the gateway may already have been carried
+     *       out, and asking again could do it twice.</li>
+     * </ul>
+     *
+     * <p>Before B-205 every read handler turned the HTTP error into a plain RuntimeException, so
+     * the 401/429 branch of this filter could never match and no status was ever retried. One 504
+     * in the crowded 15:00 minute failed the same watchlist stock three days running.
+     */
+    static boolean isRetryable(Throwable error) {
+        if (error instanceof org.springframework.web.reactive.function.client.WebClientRequestException) {
+            return true;
         }
-        return false;
+        Integer status = statusOf(error);
+        if (status == null) return false;
+        if (status == 401 || status == 429) return true;
+        return isGatewayRetry(error);
+    }
+
+    /** How many times a read that hit a Kite gateway failure is tried again. */
+    static final int GATEWAY_RETRIES = 2;
+
+    /** A read that failed at Kite's gateway (502/503/504). Never true for a write. Pure. */
+    static boolean isGatewayRetry(Throwable error) {
+        return error instanceof KiteHttpException k && isGatewayFailure(k.status());
+    }
+
+    private static boolean isGatewayFailure(int status) {
+        return status == 502 || status == 503 || status == 504;
+    }
+
+    /** The HTTP status a failure carries, or null when it carries none. Pure. */
+    static Integer statusOf(Throwable error) {
+        if (error instanceof KiteHttpException k) return k.status();
+        if (error instanceof WebClientResponseException w) return w.getStatusCode().value();
+        return null;
+    }
+
+    /**
+     * Logs a failed read: WARN while it will be retried, ERROR when it will not. Logging ERROR on
+     * every attempt made a job read "completed with errors" even when the retry then succeeded,
+     * because the jobs ledger counts ERROR lines on the job's thread (SPEC §56). If every attempt
+     * fails, the caller logs the final failure.
+     */
+    private void logHttpFailure(org.springframework.http.HttpStatusCode status, String format, Object... args) {
+        int code = status.value();
+        if (code == 429 || isGatewayFailure(code)) {
+            log.warn(format + " (will retry)", args);
+        } else {
+            log.error(format, args);
+        }
+    }
+
+    /**
+     * A Kite read that failed with an HTTP status, keeping the status so the retry filter can see
+     * it. The message is unchanged from the plain RuntimeException it replaces, because callers
+     * read it (Kite's TokenException is detected from the message chain, B-171).
+     */
+    static final class KiteHttpException extends RuntimeException {
+        private final int status;
+
+        KiteHttpException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+
+        int status() {
+            return status;
+        }
     }
 
     private String buildFormBody(Map<String, Object> params) {
@@ -668,9 +780,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Orders fetch failed with status {}: {}",
+                                    logHttpFailure(resp.statusCode(), "Orders fetch failed with status {}: {}",
                                             resp.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Orders fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(resp.statusCode().value(), "Orders fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class))
                 .block();
@@ -711,9 +823,9 @@ public class KiteBrokerClient implements BrokerClient {
                         .retrieve()
                         .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                 resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                    log.error("Trades fetch failed with status {}: {}",
+                                    logHttpFailure(resp.statusCode(), "Trades fetch failed with status {}: {}",
                                             resp.statusCode(), errorBody);
-                                    return Mono.error(new RuntimeException("Trades fetch failed: " + errorBody));
+                                    return Mono.error(new KiteHttpException(resp.statusCode().value(), "Trades fetch failed: " + errorBody));
                                 }))
                         .bodyToMono(Map.class))
                 .block();
@@ -770,9 +882,9 @@ public class KiteBrokerClient implements BrokerClient {
                                     })
                             .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
                                     resp -> resp.bodyToMono(String.class).flatMap(errorBody -> {
-                                        log.error("Order status fetch failed for {} with status {}: {}",
+                                        logHttpFailure(resp.statusCode(), "Order status fetch failed for {} with status {}: {}",
                                                 orderId, resp.statusCode(), errorBody);
-                                        return Mono.error(new RuntimeException("Order status fetch failed: " + errorBody));
+                                        return Mono.error(new KiteHttpException(resp.statusCode().value(), "Order status fetch failed: " + errorBody));
                                     }))
                             .bodyToMono(Map.class))
                     .block();

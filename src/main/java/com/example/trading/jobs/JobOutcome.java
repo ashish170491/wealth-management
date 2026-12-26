@@ -35,6 +35,19 @@ public enum JobOutcome {
     public static final String WINDOW_SKIP_REASON = "Outside its window - the job's own market-hours guard "
             + "returned before doing any work (SPEC §3.4). Expected for a fire that lands outside 09:15-15:30.";
 
+    /**
+     * The skip reason for a run whose market-hours guard said closed, naming the holiday when the
+     * day was one (B-204). Without the name, a holiday's whole column of skips reads like a
+     * scheduler fault to anyone who forgot the date.
+     */
+    public static String windowSkipReason(java.time.LocalDate day) {
+        if (day == null) return WINDOW_SKIP_REASON;
+        return com.example.trading.scheduler.NseHolidayCalendar.holidayName(day)
+                .map(name -> "NSE trading holiday (" + name + ") - the market is closed all day, so the "
+                        + "job's market-hours guard returned before doing any work (B-204).")
+                .orElse(WINDOW_SKIP_REASON);
+    }
+
     /** True for a run that did (or tried to do) its work, as opposed to declining to. */
     public boolean isRealRun() {
         return this == SUCCEEDED || this == COMPLETED_WITH_ERRORS || this == FAILED || this == INTERRUPTED;
