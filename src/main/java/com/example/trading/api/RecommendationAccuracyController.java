@@ -33,6 +33,7 @@ public class RecommendationAccuracyController {
     private final RecommendationRepository recommendationRepository;
     private final com.example.trading.intelligence.recommendation.RetroBacktestService retroBacktestService;
     private final ScreeningCoverageService coverageService;
+    private final com.example.trading.scanner.DiscoveryConfig discoveryConfig;
 
     @GetMapping("/summary")
     public List<SourceHorizonStats> summary() {
@@ -66,15 +67,85 @@ public class RecommendationAccuracyController {
      * so it can be checked later, and listing it under "the app's picks for this stock" would turn
      * a note about the weather into a recommendation to own something. Pass
      * {@code includeMacro=true} to see them when auditing the accuracy record itself.
+     *
+     * <p>Every other row is kept - the history is the evidence (SPEC 25.1) - but each says whether
+     * the investor was ever shown it (B-201, Gotcha 165). A deleted engine's rows and the discovery
+     * picks recorded while {@code trading.discovery.actionable} is false are measured, not shown,
+     * so the stock page must not list them as recommendations.
      */
     @GetMapping("/by-symbol/{symbol}")
-    public List<RecommendationEntity> bySymbol(@PathVariable String symbol,
-                                               @RequestParam(defaultValue = "false") boolean includeMacro) {
-        List<RecommendationEntity> all = recommendationRepository.findBySymbolOrderByIssuedDateDesc(symbol);
-        if (includeMacro) return all;
+    public List<PickHistoryRow> bySymbol(@PathVariable String symbol,
+                                         @RequestParam(defaultValue = "false") boolean includeMacro) {
+        return pickHistory(recommendationRepository.findBySymbolOrderByIssuedDateDesc(symbol),
+                discoveryConfig.isActionable(), includeMacro);
+    }
+
+    /** What a stock-page row says about whether the investor was shown it. */
+    public static final String STATUS_MEASURED_NOT_SHOWN = "MEASURED_NOT_SHOWN";
+    public static final String STATUS_ENGINE_REMOVED = "ENGINE_REMOVED";
+    /** A discovery pick made while the picks were still emailed: shown then, switched off since. */
+    public static final String STATUS_SWITCHED_OFF_SINCE = "SWITCHED_OFF_SINCE";
+    public static final String STATUS_READING = "READING";
+
+    /**
+     * The first issue date on which discovery picks were recorded but no longer emailed (B-201).
+     * The switch was deployed at 17:05 on 2026-12-18, after that day's 10:00 email had already gone
+     * out, so picks dated 2026-12-18 and earlier were shown. Saying "you were never shown this" of
+     * an earlier pick would be false about something the investor actually received.
+     */
+    public static final LocalDate DISCOVERY_FIRST_UNSHOWN_DATE = LocalDate.of(2026, 12, 19);
+
+    /**
+     * One recorded row plus whether it reached the investor. The entity's own fields are
+     * unwrapped, so the JSON keeps every field the page already reads ({@code r.issuedDate},
+     * {@code r.source}, ...) and gains three beside them.
+     *
+     * @param shownToInvestor true when the pick reached the investor, false when it was recorded
+     *                        only to be measured, null when this app cannot say (the deleted
+     *                        sector engine was suppressed for its last days, so some of its rows
+     *                        were emailed and some were not)
+     * @param status null for a current, shown pick; otherwise why the row is not one
+     */
+    public record PickHistoryRow(
+            @com.fasterxml.jackson.annotation.JsonUnwrapped RecommendationEntity recommendation,
+            Boolean shownToInvestor,
+            String status,
+            String note) {
+    }
+
+    /** Package-free and static so the rule can be pinned without a Spring context (B-201). */
+    public static List<PickHistoryRow> pickHistory(List<RecommendationEntity> all, boolean discoveryActionable,
+                                                   boolean includeMacro) {
         return all.stream()
-                .filter(r -> !RecommendationEntity.Source.MACRO_EVENT.name().equals(r.getSource()))
+                .filter(r -> includeMacro || !RecommendationEntity.Source.MACRO_EVENT.name().equals(r.getSource()))
+                .map(r -> markShown(r, discoveryActionable))
                 .toList();
+    }
+
+    private static PickHistoryRow markShown(RecommendationEntity r, boolean discoveryActionable) {
+        String source = r.getSource();
+        if (RecommendationEntity.Source.SECTOR_REVERSAL.name().equals(source)) {
+            return new PickHistoryRow(r, null, STATUS_ENGINE_REMOVED,
+                    "The engine that made this pick was removed on 2026-09-03 after its picks did worse than "
+                            + "the rest of the market. It is kept only so its record can be checked.");
+        }
+        if (RecommendationEntity.Source.QUANT_DISCOVERY.name().equals(source) && !discoveryActionable) {
+            LocalDate issued = r.getIssuedDate();
+            if (issued != null && issued.isBefore(DISCOVERY_FIRST_UNSHOWN_DATE)) {
+                return new PickHistoryRow(r, true, STATUS_SWITCHED_OFF_SINCE,
+                        "This pick was in the daily discovery email when it was made. Those picks were "
+                                + "switched off on 2026-12-18 because they trailed the Nifty at 30 and 90 days; "
+                                + "it is kept so their record can be checked.");
+            }
+            return new PickHistoryRow(r, false, STATUS_MEASURED_NOT_SHOWN,
+                    "Recorded so its accuracy can be measured, but not shown to you: these picks trailed the "
+                            + "Nifty at 30 and 90 days, so they are switched off until the record improves.");
+        }
+        if (RecommendationEntity.Source.MACRO_EVENT.name().equals(source)) {
+            return new PickHistoryRow(r, false, STATUS_READING,
+                    "A risk reading about the business, not a pick.");
+        }
+        return new PickHistoryRow(r, true, null, null);
     }
 
     /**

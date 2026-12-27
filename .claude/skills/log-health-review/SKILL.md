@@ -12,7 +12,7 @@ Logs roll daily: current `logs/trading-app.log` plus gzipped `logs/trading-app.l
 ```bash
 cd logs && mkdir -p /tmp/logreview && for f in trading-app.log.2026-05-*.gz; do zcat "$f"; done > /tmp/logreview/all.log 2>/dev/null && cat trading-app.log >> /tmp/logreview/all.log && wc -l /tmp/logreview/all.log
 ```
-(Adjust the glob to the requested dates. Note B-008: log retention is short — you may only get ~2 trading days of `.gz` history.)
+(Adjust the glob to the requested dates. Retention is 30 days of daily archives since B-008, capped at 100 MB in total: a heavy screening day can roll into several 10 MB segments, and when the cap is reached the oldest archives go first, so on a busy month the oldest days may be missing. Before that change only 5 archives were kept, so logs from before the change cover about 2 trading days at most.)
 
 ## 2. Aggregate errors & warnings (normalise so they group)
 ```bash

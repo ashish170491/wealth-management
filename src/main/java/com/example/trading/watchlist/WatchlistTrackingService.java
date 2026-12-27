@@ -67,6 +67,26 @@ public class WatchlistTrackingService {
         public int status() { return status; }
     }
 
+    /**
+     * B-095. The refusal for an add that could not be priced, chosen by why. A broker that could not be
+     * reached says nothing about the symbol, so it must not be told "check the symbol".
+     */
+    static WatchlistException priceRefusal(String symbol, MarketDataService.PriceLookup lookup) {
+        MarketDataService.PriceFailure kind = lookup.failure();
+        String detail = lookup.detail() != null ? lookup.detail() : "no reason given";
+        if (kind == MarketDataService.PriceFailure.UNREACHABLE) {
+            return new WatchlistException(503, "Could not reach the broker (" + detail + "); the symbol was not "
+                    + "checked — try again. If this keeps happening the broker session may need a fresh login.");
+        }
+        if (kind == MarketDataService.PriceFailure.MALFORMED) {
+            return new WatchlistException(502, "The broker answered for " + symbol + " but not with a usable price ("
+                    + detail + "). Nothing was added — try again.");
+        }
+        return new WatchlistException(422, "Kite returned no price for " + symbol
+                + " — check the symbol (renamed or delisted tickers return nothing). "
+                + "If the market is closed the last close still prices; an empty answer means the symbol is wrong.");
+    }
+
     // ------------------------------------------------------------- read model
 
     /** DB-only. Active rows oldest-first; removed rows appended when asked. */
@@ -359,13 +379,13 @@ public class WatchlistTrackingService {
             throw new WatchlistException(409, symbol + " is already on the watchlist since " + row.getAddedOn() + ".");
         }
 
-        Double price = marketDataService.getCurrentPrice(symbol);
-        if (price == null || price <= 0) {
-            // Gotcha 22: 0.0 is "no price". Refuse rather than store a row whose return can never be measured.
-            throw new WatchlistException(422, "Kite returned no price for " + symbol
-                    + " — check the symbol (renamed or delisted tickers return nothing). "
-                    + "If the market is closed the last close still prices; an empty answer means the symbol is wrong.");
+        MarketDataService.PriceLookup lookup = marketDataService.priceLookup(symbol);
+        if (!lookup.found()) {
+            // Gotcha 22: no price. Refuse rather than store a row whose return can never be measured,
+            // and say why: only Kite's empty answer is evidence the symbol is wrong (B-095).
+            throw priceRefusal(symbol, lookup);
         }
+        Double price = lookup.price();
         Double nifty = quietNifty();
 
         if (row == null) {

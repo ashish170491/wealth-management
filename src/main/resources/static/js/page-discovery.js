@@ -105,9 +105,9 @@ import { analyseCol } from './ipo-analyse.js';
 
 const view = document.getElementById('view');
 
-/** Composite a stock must clear before "under the radar" means anything (SPEC 12.10). */
-const QUALITY_FLOOR = 65;
-const UNDER_RADAR_FLOOR = 60;
+// The two "under the radar" floors (SPEC 12.10) arrive on the screener payload as
+// `underRadarFloors`, so this page holds no copy of them (B-052): a literal here was a second
+// source that could drift from the server's endpoint and the email.
 
 // ------------------------------------------------------------- shared columns
 
@@ -240,13 +240,18 @@ function buyabilityCell(row) {
 
 // ------------------------------------------------------------- under the radar
 
-function underRadarSection(rows) {
+function underRadarSection(rows, floors) {
   const scored = rows.filter((r) => !missing(r.underDiscoveryScore));
   const notMeasured = rows.length - scored.length;
+  const qualityFloor = floors ? floors.minComposite : null;
+  const underRadarFloor = floors ? floors.minUnderDiscovery : null;
 
-  const picks = scored
-    .filter((r) => r.compositeScore >= QUALITY_FLOOR && r.underDiscoveryScore >= UNDER_RADAR_FLOOR)
-    .sort((a, b) => b.underDiscoveryScore - a.underDiscoveryScore);
+  // Without the floors nothing is selected, and the empty state says why, rather than guessing them.
+  const picks = floors
+    ? scored
+      .filter((r) => r.compositeScore >= qualityFloor && r.underDiscoveryScore >= underRadarFloor)
+      .sort((a, b) => b.underDiscoveryScore - a.underDiscoveryScore)
+    : [];
 
   const explain = 'These stocks clear the quality bar AND still look undiscovered: small, '
     + 'barely owned by big institutions, and quietly being accumulated. The idea is that when '
@@ -276,11 +281,13 @@ function underRadarSection(rows) {
 
   const body = picks.length
     ? table(cols, picks, { sortKey: 'underDiscoveryScore', filter: false })
+    : (!floors ? empty('Under the radar could not be worked out',
+      'The server did not say which score floors this lane uses, so it has selected nothing rather than guess them.')
     : empty('Nothing under the radar in this run',
-      `No stock cleared both a ${QUALITY_FLOOR} composite and an under-discovery score of `
-      + `${UNDER_RADAR_FLOOR}. That is the expected result for a curated universe of large and `
+      `No stock cleared both a ${qualityFloor} composite and an under-discovery score of `
+      + `${underRadarFloor}. That is the expected result for a curated universe of large and `
       + 'mid caps — these are exactly the stocks everybody already follows. This section fills '
-      + 'up once universe expansion starts promoting names from the wider market.');
+      + 'up once universe expansion starts promoting names from the wider market.'));
 
   const coverage = el('div.muted', { style: 'font-size:12.5px;margin-top:10px' },
     `Scored ${scored.length} of ${rows.length} stocks. `
@@ -996,6 +1003,7 @@ async function render() {
   loaded = {
     rows: (screener.data && screener.data.scores) || [],
     screeningDate: screener.data ? screener.data.screeningDate : null,
+    underRadarFloors: screener.data ? screener.data.underRadarFloors : null,
     insider: insider.data,
     universe: universe.data,
     ipo: ipo.data,
@@ -1045,7 +1053,7 @@ function paint(opts = {}) {
   // The explicit keys stay: they are what a reader's stored choices are filed under, and the
   // page-wide pass in mount() deliberately leaves an already-folding section alone.
   const sections = [
-    ['under-radar', underRadarSection(shown)],
+    ['under-radar', underRadarSection(shown, loaded.underRadarFloors)],
     ['currently-down', contrarianSection(shown)],
     ['buyable', buyabilitySection(shown)],
     ['insider', insiderSection(loaded.insider)],

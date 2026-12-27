@@ -59,7 +59,9 @@ public class AnalystTargetViewService {
         List<AnalystTargetEntity> rows = List.of();
         String resolvedSymbol = null;
         for (String candidate : SymbolVariants.candidates(symbol)) {
-            List<AnalystTargetEntity> found = repository.findBySymbolOrderByIssuedOnDesc(candidate);
+            // A duplicate filed under the wrong company is not a target on this one (B-207).
+            List<AnalystTargetEntity> found = repository.findBySymbolOrderByIssuedOnDesc(candidate).stream()
+                    .filter(t -> AnalystTargetStatus.counts(t.getStatus())).toList();
             if (!found.isEmpty()) {
                 rows = found;
                 resolvedSymbol = candidate;
@@ -409,7 +411,7 @@ public class AnalystTargetViewService {
 
         Map<String, List<AnalystTargetEntity>> bySymbol = new LinkedHashMap<>();
         for (AnalystTargetEntity t : repository.findBySymbolInOrderByIssuedOnDesc(lookups)) {
-            if (t.getSymbol() == null) continue;
+            if (t.getSymbol() == null || !AnalystTargetStatus.counts(t.getStatus())) continue;
             bySymbol.computeIfAbsent(t.getSymbol(), k -> new ArrayList<>()).add(t);
         }
 
@@ -453,7 +455,10 @@ public class AnalystTargetViewService {
      * <em>firms</em> is what travels beside it — one house revising three times is one opinion,
      * not three (B-041).
      */
-    static Coverage coverage(List<AnalystTargetEntity> rows, String symbolAnswered) {
+    static Coverage coverage(List<AnalystTargetEntity> allRows, String symbolAnswered) {
+        // A duplicate filed under the wrong company names no firm covering this one (B-207).
+        List<AnalystTargetEntity> rows = allRows.stream()
+                .filter(r -> AnalystTargetStatus.counts(r.getStatus())).toList();
         List<AnalystTargetEntity> live = rows.stream()
                 .filter(r -> AnalystTargetStatus.PENDING.name().equals(r.getStatus()))
                 .toList();
@@ -532,22 +537,17 @@ public class AnalystTargetViewService {
 
     /**
      * Where this app's screening and the brokerages' open targets agree and disagree
-     * (SPEC §49.12). DB-only: the latest screening run that has rows, joined to the open book.
+     * (SPEC §49.12). DB-only: the latest complete screening run, joined to the open book.
      *
-     * <p>Walks back through screening dates the way {@code DashboardService.screener()} does,
-     * because the newest date has no rows until the 14:00 run and this app restarts daily
-     * (Gotcha 20).
+     * <p>The latest COMPLETE run (B-180), not the newest date with rows: a single-stock screen
+     * writes one row under today's date, and reading that as the run would compare the brokerages
+     * against one stock (Gotcha 20).
      */
     public Map<String, Object> overlap() {
-        List<com.example.trading.persistence.MultibaggerScoreEntity> screened = List.of();
-        for (LocalDate d : scoreRepository.findScreeningDates()) {
-            List<com.example.trading.persistence.MultibaggerScoreEntity> rows =
-                    scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(d);
-            if (!rows.isEmpty()) {
-                screened = rows;
-                break;
-            }
-        }
+        List<com.example.trading.persistence.MultibaggerScoreEntity> screened =
+                com.example.trading.multibagger.ScreeningRuns.latestCompleteDate(scoreRepository)
+                        .map(scoreRepository::findByScreeningDateOrderByCompositeScoreDesc)
+                        .orElse(List.of());
 
         Map<String, List<AnalystTargetEntity>> openByStock = new java.util.HashMap<>();
         for (AnalystTargetEntity t : repository.findAllOpen()) {
@@ -642,7 +642,10 @@ public class AnalystTargetViewService {
      * measured when it had not (Gotcha 94, 106). The answer to "is this hit rate worth reading"
      * is mostly here, not in the hit rate.
      */
-    Map<String, Object> coverage(List<AnalystTargetEntity> rows) {
+    Map<String, Object> coverage(List<AnalystTargetEntity> allRows) {
+        // A duplicate filed under the wrong company is not a recorded target (B-207).
+        List<AnalystTargetEntity> rows = allRows.stream()
+                .filter(r -> AnalystTargetStatus.counts(r.getStatus())).toList();
         int resolved = 0, pending = 0, superseded = 0, unpriced = 0, unpriceable = 0;
         Set<String> stocks = new TreeSet<>();
         Set<String> houses = new TreeSet<>();
@@ -691,6 +694,7 @@ public class AnalystTargetViewService {
         int cap = limit > 0 ? limit : DEFAULT_RECENT_LIMIT;
         List<AnalystTargetEntity> rows = repository.findIssuedSince(LocalDate.now().minusDays(window));
         rows = rows.stream()
+                .filter(t -> AnalystTargetStatus.counts(t.getStatus()))
                 .sorted(Comparator.comparing(AnalystTargetEntity::getIssuedOn).reversed())
                 .toList();
 

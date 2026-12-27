@@ -1718,52 +1718,10 @@ public class NseDataService {
     /** PIT rows change at most daily — a 30-minute TTL would re-fetch pointlessly. */
     private static final long DISCLOSURE_CACHE_TTL_MS = 6L * 60 * 60 * 1000L; // 6 hours
 
-    /**
-     * Fetch SEBI PIT Regulation 7(2) insider-trading disclosures for one symbol.
-     *
-     * <p><b>Per-symbol only.</b> The all-market date-ranged form
-     * ({@code /api/corporates-pit?index=equities&from_date=..&to_date=..}) returns HTTP 200
-     * with {@code {"acqNameList":[],"data":[]}} — a <i>silent empty</i>, not an error. Probed
-     * 2026-08-25 across several date windows; only the {@code &symbol=} form returns rows.
-     * Do not "optimise" this into one all-market call: it will appear to work and quietly
-     * report that no insider anywhere is buying anything (Gotcha 15 failure shape).
-     *
-     * <p>Row keys of interest: {@code acqName}, {@code personCategory}, {@code acqMode}
-     * ("Market Purchase" / "Market Sale" / "Off Market" / "Gift" / "Pledge Creation" /
-     * "Revokation of Pledge" / "Others"), {@code tdpTransactionType} (Buy/Sell),
-     * {@code secAcq} (quantity), {@code secVal} (value), {@code date}, {@code acqfromDt}.
-     *
-     * @return raw rows, newest first; empty list on any failure (never null)
-     */
-    @SuppressWarnings("unchecked")
-    public List<Map<String, Object>> fetchPitDisclosures(String tradingSymbol) {
-        String cacheKey = "pit_" + tradingSymbol;
-        List<Map<String, Object>> cached = getCached(cacheKey);
-        if (cached != null) return cached;
-
-        List<Map<String, Object>> rows = new ArrayList<>();
-        try {
-            refreshCookies();
-            Map<String, Object> response = getWebClient().get()
-                    .uri("/api/corporates-pit?index=equities&symbol=" + tradingSymbol)
-                    .header("Cookie", cachedCookies != null ? cachedCookies : "")
-                    .header(HttpHeaders.REFERER, NSE_BASE_URL + "/companies-listing/corporate-filings-insider-trading")
-                    .retrieve()
-                    .bodyToMono(Map.class)
-                    .block(TIMEOUT);
-
-            if (response != null && response.get("data") instanceof List<?> data) {
-                for (Object o : data) {
-                    if (o instanceof Map<?, ?> m) rows.add((Map<String, Object>) m);
-                }
-            }
-            log.debug("PIT disclosures for {}: {} rows", tradingSymbol, rows.size());
-        } catch (Exception e) {
-            log.warn("PIT disclosure fetch failed for {}: {}", tradingSymbol, e.getMessage());
-        }
-        putCache(cacheKey, rows, DISCLOSURE_CACHE_TTL_MS);
-        return rows;
-    }
+    // The per-symbol corporates-pit fetch (fetchPitDisclosures) was deleted (B-042). Its only
+    // caller had none since the all-market PIT V2.0 index replaced it (B-089/B-090), and it cached
+    // a failed fetch as an empty answer for six hours. The old endpoint still serves the pre-May
+    // archive; re-reading that archive would need a new, deliberate caller.
 
     // ------------------------------------------------------------------
     // PIT V2.0 - the current insider feed (B-089, SPEC 28)
@@ -2202,15 +2160,26 @@ public class NseDataService {
          * <p>Deliberately requires a {@code .pdf} attachment: "intimation of conference
          * call" notices announce a call that has not happened yet and carry no transcript,
          * and treating one as a transcript would feed an empty document to the model.
+         *
+         * <p>B-051: the word "transcript" decides first ("Transcript of the earnings call
+         * presentation" is a transcript). Without it, a filing about a call is rejected when it is
+         * a slide deck, a schedule, an audio recording or a notice: a slide deck read as a
+         * transcript files its bullet points as management's promises.
          */
         public boolean isTranscript() {
-            if (attachmentUrl == null || !attachmentUrl.toLowerCase().endsWith(".pdf")) return false;
+            if (attachmentUrl == null || !attachmentUrl.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) return false;
             if (subject == null) return false;
-            String s = subject.toLowerCase();
-            // "Intimation of" / "Notice of" precede a call; they do not report one.
-            if (s.contains("intimation") || s.contains("notice of") || s.contains("prior intimation")) return false;
+            String s = subject.toLowerCase(java.util.Locale.ROOT);
+            // "Intimation of" precedes a call; it does not report one, even when it promises a transcript.
+            if (s.contains("intimation")) return false;
+            if (s.contains("transcript")) return true;
+            if (NOT_A_TRANSCRIPT.matcher(s).find()) return false;
             return TRANSCRIPT.matcher(subject).find();
         }
+
+        /** Filings about a call that are not a record of what was said (B-051). */
+        private static final java.util.regex.Pattern NOT_A_TRANSCRIPT = java.util.regex.Pattern.compile(
+                "presentation|schedule|audio|recording|notice");
     }
 
     /**
@@ -2573,6 +2542,44 @@ public class NseDataService {
     public static boolean isLenderIndustry(String industryHint) {
         return industryHint != null && industryHint.toLowerCase(java.util.Locale.ROOT)
                 .matches(".*(bank|financ|nbfc|insur|capital market|holding).*");
+    }
+
+    /**
+     * The lender test for a reader holding a stored screening row rather than a balance sheet
+     * (B-179): {@code capexVerdict = NA_FINANCIAL}.
+     *
+     * <p>That marker is written by the screening from {@link #isLender(BalanceSheetData, String)},
+     * which already applies the industry test and the fee-business exception (B-136, B-144). So a
+     * reader must not re-apply either: adding the industry test would make a "Finance" company with
+     * no figures (MCX) a lender, and adding the fee test is a second copy that can disagree with the
+     * first. Read the marker from the <b>newest</b> row only - see {@link #isLenderNewest}.
+     */
+    public static boolean isLenderRow(String capexVerdict) {
+        return "NA_FINANCIAL".equalsIgnoreCase(capexVerdict);
+    }
+
+    /** {@link #isLenderRow(String)} for one row; null is not known to be a lender. */
+    public static boolean isLenderRow(com.example.trading.persistence.MultibaggerScoreEntity row) {
+        return row != null && isLenderRow(row.getCapexVerdict());
+    }
+
+    /**
+     * The lender test over a set of rows - typically {@code findLatestForSymbolsSince} across a
+     * stock's exchange spellings - read from the newest of them, the row the screener judged the
+     * stock on (B-150). "Any row ever carried the marker" kept seven fee financials (CAMS, CDSL,
+     * KFINTECH, NAM-INDIA, ANANDRATHI, JIOFIN, PAYTM) lenders for ever after B-144 stopped marking
+     * them. No row means not known to be a lender, which leaves the leverage and cash checks running.
+     */
+    public static boolean isLenderNewest(
+            java.util.Collection<com.example.trading.persistence.MultibaggerScoreEntity> rows) {
+        if (rows == null) return false;
+        return rows.stream()
+                .filter(java.util.Objects::nonNull)
+                .filter(r -> r.getScreeningDate() != null)
+                .max(java.util.Comparator.comparing(
+                        com.example.trading.persistence.MultibaggerScoreEntity::getScreeningDate))
+                .map(NseDataService::isLenderRow)
+                .orElse(false);
     }
 
     /**

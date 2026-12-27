@@ -143,6 +143,17 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
     private final com.example.trading.fundamentals.FundamentalsBackfillService fundamentalsBackfillService;
     private final com.example.trading.fundamentals.FundamentalsBackfillStatusRepository
             fundamentalsBackfillStatusRepository;
+    /** B-204 - read by the data-health holiday check only. */
+    private final com.example.trading.persistence.RecommendationRepository recommendationRepository;
+    /** B-052: the discovery page's expansion-funnel stamp and its under-radar floors. */
+    private final com.example.trading.universe.DynamicUniverseRepository dynamicUniverseRepository;
+    private final com.example.trading.multibagger.MultibaggerConfig multibaggerConfig;
+
+    /**
+     * How far back a screening row may be and still count as a business check on a holding. One
+     * constant for the attention list and its coverage line, so the two cannot disagree (B-123).
+     */
+    static final int BUSINESS_WINDOW_DAYS = 120;
 
     // ------------------------------------------------------------------ health
 
@@ -170,10 +181,11 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
         out.put("holdingsAnalyzed", asString(latest(activeHoldings, HoldingsEntity::getLastAnalyzedAt)));
         out.put("holdingsHistory", asString(
                 quietly("holdingsHistory", () -> null, holdingsHistoryRepository::findLatestRecordDate)));
-        out.put("multibaggerScores", asString(quietly("multibaggerScores", () -> null, () -> {
-            List<LocalDate> dates = multibaggerScoreRepository.findScreeningDates();
-            return dates.isEmpty() ? null : dates.get(0); // query is ORDER BY screeningDate DESC
-        })));
+        // Stamped with the latest COMPLETE run (B-180), the same run the screener shows: a
+        // single-stock screen's one row under today's date must not make the strip read "today".
+        out.put("multibaggerScores", asString(quietly("multibaggerScores", () -> null, () ->
+                com.example.trading.multibagger.ScreeningRuns.latestCompleteDate(multibaggerScoreRepository)
+                        .orElse(null))));
         out.put("recommendationOutcomes", asString(quietly("recommendationOutcomes", () -> null,
                 recommendationOutcomeRepository::findLatestMeasuredDate)));
         out.put("holdingClassification", asString(quietly("holdingClassification", () -> null, () -> {
@@ -218,6 +230,13 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
                 mutualFundSyncRunRepository.findFirstByOrderByLastPulledAtDesc()
                         .map(com.example.trading.funds.MutualFundSyncRunEntity::getLastPulledAt)
                         .orElse(null))));
+        // Discovery's two non-screening sources (B-052, SPEC 27.7). Insider capture runs at 14:45
+        // on weekdays; the expansion funnel's coarse scan runs inside the Saturday screening, so
+        // DataHealth judges it weekly and nav.js gives it a week's grace before amber.
+        out.put("insiderDisclosures", asString(quietly("insiderDisclosures", () -> null,
+                insiderDisclosureRepository::findLatestCapturedAt)));
+        out.put("dynamicUniverse", asString(quietly("dynamicUniverse", () -> null,
+                dynamicUniverseRepository::findLatestUpdatedAt)));
 
         return out;
     }
@@ -297,6 +316,10 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
         findings.add(DataHealth.holidayCalendar(
                 com.example.trading.scheduler.NseHolidayCalendar.coveredYears(),
                 com.example.trading.scheduler.NseHolidayCalendar.fetchedOn(), now.toLocalDate()));
+
+        // 2e. Are any screening rows or picks dated on a listed holiday (B-204)? Two grouped
+        //     counts over the listed holidays up to today; MACRO_EVENT readings are left out.
+        findings.add(holidayDatedRows(now.toLocalDate()));
 
         // 3. Do the multi-year lenses have accounts to read, and is the queue still moving?
         var depth = quietly("dataHealth.historyDepth", () -> null,
@@ -401,12 +424,43 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
         List<HoldingsDecayService.DecayAlert> decay =
                 quietly("decay", List::of, holdingsDecayService::detectDecayForAllHoldings);
 
+        // One read of the screening rows for both the business items and their coverage line,
+        // so the list and its denominator are drawn from the same rows (B-123).
+        Map<String, MultibaggerScoreEntity> rows = latestScreeningRows(active);
+
         return new DashboardDto.SummaryResponse(
                 portfolioKpis(active),
                 riskHeadline(risk),
                 accuracyHeadline(),
-                attention(active, decay, drift, risk, businessAttention(active)),
-                freshness(active));
+                attention(active, decay, drift, risk, businessAttention(active, rows)),
+                freshness(active),
+                attentionCoverage(active, decay, drift, risk, rows));
+    }
+
+    /**
+     * Each active holding's newest screening row inside {@link #BUSINESS_WINDOW_DAYS}, keyed by the
+     * holding's own symbol. One bulk query; the newest row across exchange spellings wins (B-150).
+     */
+    Map<String, MultibaggerScoreEntity> latestScreeningRows(List<HoldingsEntity> active) {
+        Map<String, MultibaggerScoreEntity> out = new java.util.HashMap<>();
+        if (active == null || active.isEmpty()) return out;
+        java.util.Set<String> spellings = new java.util.LinkedHashSet<>();
+        for (HoldingsEntity h : active) spellings.addAll(com.example.trading.holdings.SymbolVariants.candidates(h.getSymbol()));
+        Map<String, MultibaggerScoreEntity> bySymbol = new java.util.HashMap<>();
+        List<MultibaggerScoreEntity> latest = quietly("businessAttention",
+                () -> List.<MultibaggerScoreEntity>of(),
+                () -> multibaggerScoreRepository.findLatestForSymbolsSince(spellings,
+                        LocalDate.now().minusDays(BUSINESS_WINDOW_DAYS)));
+        for (MultibaggerScoreEntity r : latest) {
+            bySymbol.put(r.getSymbol(), r);
+        }
+        for (HoldingsEntity h : active) {
+            MultibaggerScoreEntity row = com.example.trading.holdings.SymbolVariants.newestAcrossSpellings(h.getSymbol(),
+                    sym -> bySymbol.containsKey(sym) ? List.of(bySymbol.get(sym)) : List.of(),
+                    MultibaggerScoreEntity::getScreeningDate);
+            if (row != null) out.put(h.getSymbol(), row);
+        }
+        return out;
     }
 
     /**
@@ -420,21 +474,15 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
      * One bulk query for the whole book; the newest row across exchange spellings wins (B-150).
      */
     List<DashboardDto.AttentionItem> businessAttention(List<HoldingsEntity> active) {
+        return businessAttention(active, latestScreeningRows(active));
+    }
+
+    static List<DashboardDto.AttentionItem> businessAttention(List<HoldingsEntity> active,
+                                                             Map<String, MultibaggerScoreEntity> rows) {
         List<DashboardDto.AttentionItem> out = new ArrayList<>();
         if (active == null || active.isEmpty()) return out;
-        java.util.Set<String> spellings = new java.util.LinkedHashSet<>();
-        for (HoldingsEntity h : active) spellings.addAll(com.example.trading.holdings.SymbolVariants.candidates(h.getSymbol()));
-        Map<String, MultibaggerScoreEntity> bySymbol = new java.util.HashMap<>();
-        List<MultibaggerScoreEntity> latest = quietly("businessAttention",
-                () -> List.<MultibaggerScoreEntity>of(),
-                () -> multibaggerScoreRepository.findLatestForSymbolsSince(spellings, LocalDate.now().minusDays(120)));
-        for (MultibaggerScoreEntity r : latest) {
-            bySymbol.put(r.getSymbol(), r);
-        }
         for (HoldingsEntity h : active) {
-            MultibaggerScoreEntity row = com.example.trading.holdings.SymbolVariants.newestAcrossSpellings(h.getSymbol(),
-                    sym -> bySymbol.containsKey(sym) ? List.of(bySymbol.get(sym)) : List.of(),
-                    MultibaggerScoreEntity::getScreeningDate);
+            MultibaggerScoreEntity row = rows.get(h.getSymbol());
             if (row == null) continue;
             String asOf = " (screening of " + row.getScreeningDate() + ")";
             for (String flag : highForensicFlags(row.getForensicFlags())) {
@@ -652,8 +700,8 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
                             "Your allocation targets have never been set",
                             String.format("%d of your %d allocation buckets sit outside tolerance, but against "
                                     + "the targets seeded when the app first started - not ones you chose. Until "
-                                    + "you set your own, this comparison says nothing about your portfolio. "
-                                    + "Set them on My Portfolio.",
+                                    + "you set your own targets, this comparison says nothing about your "
+                                    + "portfolio.",
                                     over, drift.buckets().size()),
                             null));
                 }
@@ -678,7 +726,7 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
             for (DiversificationDto.Alert a : risk.alerts()) {
                 items.add(new DashboardDto.AttentionItem(
                         "CONCENTRATION_RISK",
-                        a.severity(),
+                        attentionSeverity(a.severity()),
                         null,
                         a.category(),
                         a.message(),
@@ -688,6 +736,121 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
 
         items.sort(Comparator.comparingInt(i -> severityRank(i.severity())));
         return items;
+    }
+
+    /**
+     * The risk module grades its alerts RED / YELLOW; the attention list sorts and colours by
+     * URGENT / WARNING / INFO. Untranslated, a RED stock or sector breach ranked with INFO, sorted
+     * below every warning and drew as a blue note (B-121). RED is the risk module's own top level,
+     * so it is urgent; YELLOW is a warning. Anything else passes through unchanged.
+     */
+    static String attentionSeverity(String riskSeverity) {
+        if (riskSeverity == null) return null;
+        return switch (riskSeverity.toUpperCase(java.util.Locale.ROOT)) {
+            case "RED" -> "URGENT";
+            case "YELLOW" -> "WARNING";
+            default -> riskSeverity;
+        };
+    }
+
+    /**
+     * What each attention source could and could not check (B-123), from the same inputs
+     * {@link #attention} reads, so the list and its denominator cannot disagree.
+     *
+     * <p>Three rules carry it. A holding missing from the decay list, or reading NO_DATA / STALE,
+     * was <b>not checked</b> - never "intact" (Gotcha 44). An INTACT reading with no score near 30
+     * days ago is only <b>partly checked</b>: the 30-day comparison never ran, so "no drift" there
+     * means "not compared", and saying "checked" would make this line the next false all-clear. And
+     * a holding listed only on BSE is named with that reason (B-195), because NSE publishes no
+     * accounts for it and no amount of waiting will produce a score.
+     */
+    static DashboardDto.AttentionCoverage attentionCoverage(
+            List<HoldingsEntity> active,
+            List<HoldingsDecayService.DecayAlert> decay,
+            AllocationDto.DriftResponse drift,
+            DiversificationDto.RiskResponse risk,
+            Map<String, MultibaggerScoreEntity> screeningRows) {
+        List<HoldingsEntity> holdings = active == null ? List.of() : active;
+        Map<String, HoldingsDecayService.DecayAlert> decayBySymbol = new java.util.HashMap<>();
+        if (decay != null) {
+            for (HoldingsDecayService.DecayAlert d : decay) {
+                if (d != null && d.getSymbol() != null) decayBySymbol.put(d.getSymbol(), d);
+            }
+        }
+        Map<String, MultibaggerScoreEntity> rows = screeningRows == null ? Map.of() : screeningRows;
+
+        CoverageTally price = new CoverageTally();
+        CoverageTally thesis = new CoverageTally();
+        CoverageTally business = new CoverageTally();
+
+        for (HoldingsEntity h : holdings) {
+            String sym = h.getSymbol();
+            boolean bseOnly = Boolean.FALSE.equals(h.getNseListed());
+
+            String rec = h.getRecommendation();
+            if (rec != null && !rec.isBlank()) price.checked++;
+            else price.unchecked(sym, "The price-trend rule has not read this holding yet.");
+
+            HoldingsDecayService.DecayAlert d = decayBySymbol.get(sym);
+            HoldingsDecayService.Verdict v = d == null ? null : d.getVerdict();
+            boolean finding = v == HoldingsDecayService.Verdict.WATCH
+                    || v == HoldingsDecayService.Verdict.DECAYING
+                    || v == HoldingsDecayService.Verdict.BROKEN;
+            if (finding) {
+                // A drift finding reaches the list whatever the listing, so it was checked; the
+                // BSE-only reason below explains a gap and must never contradict an item above it.
+                thesis.checked++;
+            } else if (bseOnly) {
+                thesis.unchecked(sym, BSE_ONLY_REASON);
+            } else if (d == null || d.getVerdict() == null) {
+                thesis.unchecked(sym, "No thesis-drift reading was produced for this holding.");
+            } else if (d.getVerdict() == HoldingsDecayService.Verdict.NO_DATA) {
+                thesis.unchecked(sym, "Not enough screening history to compare against.");
+            } else if (d.getVerdict() == HoldingsDecayService.Verdict.STALE) {
+                thesis.unchecked(sym, "Its newest score is more than two weeks old.");
+            } else if (d.getVerdict() == HoldingsDecayService.Verdict.INTACT && d.getDelta30d() == null) {
+                thesis.partly(sym, "No score near 30 days ago, so the 30-day comparison could not run.");
+            } else {
+                thesis.checked++;
+            }
+
+            if (rows.containsKey(sym)) business.checked++;
+            else if (bseOnly) business.unchecked(sym, BSE_ONLY_REASON);
+            else business.unchecked(sym, "No screening row in the last " + BUSINESS_WINDOW_DAYS
+                    + " days, so its accounts were not checked here.");
+        }
+
+        return new DashboardDto.AttentionCoverage(
+                holdings.size(),
+                price.toCoverage(),
+                thesis.toCoverage(),
+                business.toCoverage(),
+                BUSINESS_WINDOW_DAYS,
+                drift == null ? null : drift.targetsStated(),
+                risk != null);
+    }
+
+    /** The one wording for a BSE-only holding (B-195), matching compounding.js's BSE_ONLY. */
+    static final String BSE_ONLY_REASON = "Listed only on BSE, and the app reads company accounts from NSE, "
+            + "so it has no score to compare.";
+
+    private static final class CoverageTally {
+        int checked;
+        final List<DashboardDto.UncheckedHolding> partly = new ArrayList<>();
+        final List<DashboardDto.UncheckedHolding> unchecked = new ArrayList<>();
+
+        void partly(String symbol, String reason) {
+            partly.add(new DashboardDto.UncheckedHolding(symbol, reason));
+        }
+
+        void unchecked(String symbol, String reason) {
+            unchecked.add(new DashboardDto.UncheckedHolding(symbol, reason));
+        }
+
+        DashboardDto.SourceCoverage toCoverage() {
+            return new DashboardDto.SourceCoverage(checked, partly.size(), unchecked.size(),
+                    List.copyOf(partly), List.copyOf(unchecked));
+        }
     }
 
     private static int severityRank(String severity) {
@@ -703,6 +866,13 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
 
     // ---------------------------------------------------------------- screener
 
+    /** SPEC 12.10's two floors, from their one source each (B-052). */
+    private DashboardDto.UnderRadarFloors underRadarFloors() {
+        return new DashboardDto.UnderRadarFloors(
+                com.example.trading.multibagger.MultibaggerConfig.UNDER_RADAR_MIN_COMPOSITE,
+                multibaggerConfig.getUnderRadarMinScore());
+    }
+
     /**
      * The latest screening run that actually has rows.
      *
@@ -713,8 +883,10 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
      * with the date they came from so a stale run is visible rather than implied.
      */
     public DashboardDto.ScreenerResponse screener() {
-        List<LocalDate> dates = quietly("screeningDates", List::of,
-                multibaggerScoreRepository::findScreeningDates); // ORDER BY screeningDate DESC
+        // Newest first, starting at the latest COMPLETE run (B-180): a newer date holding only a
+        // single-stock screen's row is skipped rather than shown as the run.
+        List<LocalDate> dates = quietly("screeningDates", List::of, () ->
+                com.example.trading.multibagger.ScreeningRuns.datesFromLatestComplete(multibaggerScoreRepository));
 
         // Bounded walk-back: if the last few runs are all empty something is wrong upstream,
         // and returning "no data" is more honest than scanning the whole table.
@@ -746,10 +918,11 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
                         rows.stream()
                                 .map(r -> (Object) withBuyTiming(r, tracked.get(r.getSymbol()), years, change,
                                         macro.get(r.getSymbol()), analyst.get(r.getSymbol()), standing))
-                                .toList());
+                                .toList(),
+                        underRadarFloors());
             }
         }
-        return new DashboardDto.ScreenerResponse(null, 0, List.of());
+        return new DashboardDto.ScreenerResponse(null, 0, List.of(), underRadarFloors());
     }
 
     /**
@@ -1218,6 +1391,27 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
      */
     private static double toDouble(Object value) {
         return value instanceof Number n ? n.doubleValue() : 0.0;
+    }
+
+    /** Counts for {@link DataHealth#holidayDatedRows}; a failed count is passed on as null. */
+    private DataHealth.Finding holidayDatedRows(LocalDate today) {
+        List<LocalDate> listed = com.example.trading.scheduler.NseHolidayCalendar.holidays().stream()
+                .filter(d -> !d.isAfter(today)).toList();
+        if (listed.isEmpty()) return DataHealth.holidayDatedRows(Map.of(), Map.of());
+        Map<LocalDate, Long> screening = quietly("dataHealth.holidayScreening", () -> null,
+                () -> countsByDate(multibaggerScoreRepository.countRowsByScreeningDateIn(listed)));
+        Map<LocalDate, Long> picks = quietly("dataHealth.holidayPicks", () -> null,
+                () -> countsByDate(recommendationRepository.countByIssuedDateInExcludingSource(
+                        listed, com.example.trading.persistence.RecommendationEntity.Source.MACRO_EVENT.name())));
+        return DataHealth.holidayDatedRows(screening, picks);
+    }
+
+    private static Map<LocalDate, Long> countsByDate(List<Object[]> rows) {
+        Map<LocalDate, Long> out = new LinkedHashMap<>();
+        for (Object[] r : rows) {
+            if (r[0] instanceof LocalDate d && r[1] instanceof Number n) out.put(d, n.longValue());
+        }
+        return out;
     }
 
     /**

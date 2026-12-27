@@ -259,20 +259,86 @@ function performanceCaveats(p) {
 
 // ------------------------------------------------------------ attention list
 
-function attentionList(items) {
+/**
+ * How many holdings each check could actually look at (B-123, SPEC 27.2).
+ *
+ * An empty attention list used to claim three absences whatever had been checked. The list is only
+ * as good as its denominators, so they are printed under the heading every time, with the holdings
+ * a check could not look at named. "Partly checked" is its own number: a thesis-drift reading with
+ * no score from about a month ago was never compared, and counting it as checked would make this
+ * line the next false all-clear.
+ */
+function sourcePhrase(label, c, total) {
+  if (!c) return `${label}: not available`;
+  const partly = c.partlyChecked ? `, ${c.partlyChecked} only partly` : '';
+  return `${label} on ${c.checked} of ${total}${partly}`;
+}
+
+function coverageGaps(c) {
+  if (!c) return [];
+  const gaps = new Map();
+  for (const src of [c.priceTrend, c.thesisDrift, c.business]) {
+    for (const u of [...((src && src.unchecked) || []), ...((src && src.partly) || [])]) {
+      if (!gaps.has(u.symbol)) gaps.set(u.symbol, new Set());
+      gaps.get(u.symbol).add(u.reason);
+    }
+  }
+  return [...gaps.entries()];
+}
+
+function allocationPhrase(c) {
+  if (!c || c.targetsStated === null || c.targetsStated === undefined) return 'allocation: could not be compared';
+  return c.targetsStated ? 'allocation: compared with the targets you set' : 'allocation: your targets are not set, so it was not compared';
+}
+
+function attentionCoverageLine(c) {
+  if (!c) {
+    return el('div.muted', { style: 'font-size:13px;margin-bottom:8px' },
+      'How many holdings each check could look at was not available, so an empty list here would not mean nothing is wrong.');
+  }
+  const total = c.activeHoldings;
+  const parts = [
+    sourcePhrase('Price-trend rule', c.priceTrend, total),
+    sourcePhrase('thesis drift', c.thesisDrift, total),
+    sourcePhrase(`business red flags (screenings from the last ${c.businessWindowDays} days)`, c.business, total),
+    allocationPhrase(c),
+    c.concentrationChecked ? 'concentration: checked' : 'concentration: could not be measured',
+  ];
+  const gaps = coverageGaps(c);
+  const shown = gaps.slice(0, 8);
+  return el('div.muted', { style: 'font-size:13px;margin-bottom:8px' },
+    el('div', {}, `What was checked — ${parts.join(' · ')}.`),
+    shown.length ? el('ul', { style: 'margin:4px 0 0;padding-left:18px' },
+      ...shown.map(([sym, reasons]) => el('li', {}, `${displaySymbol(sym)}: ${[...reasons].join(' ')}`))) : null,
+    gaps.length > shown.length ? el('div', {}, `and ${gaps.length - shown.length} more holdings not fully checked.`) : null);
+}
+
+function everythingChecked(c) {
+  if (!c || !c.targetsStated || !c.concentrationChecked) return false;
+  return [c.priceTrend, c.thesisDrift, c.business]
+    .every((src) => src && src.partlyChecked === 0 && src.notChecked === 0);
+}
+
+function attentionList(items, coverage) {
+  const line = attentionCoverageLine(coverage);
   if (!items || items.length === 0) {
-    return el('div.alert.success', {},
-      el('div.alert-title', {}, 'Nothing needs your attention today'),
-      el('div', {}, 'No exit signals, no thesis drift, and your allocation is within the tolerance you set.'));
+    // The empty state states what was looked at instead of claiming absences it cannot vouch
+    // for. Green only when every check covered every holding.
+    const full = everythingChecked(coverage);
+    return [line, el('div.alert.' + (full ? 'success' : 'info'), {},
+      el('div.alert-title', {}, full ? 'Nothing needs your attention today' : 'Nothing was raised among what could be checked'),
+      el('div', {}, full
+        ? 'Every check covered every holding and none of them raised anything.'
+        : 'None of the checks above raised anything, but they did not cover every holding — the line above says which ones they could not look at.'))];
   }
 
   const shown = items.slice(0, 12);
-  const nodes = shown.map((i) => alert({
+  const nodes = [line, ...shown.map((i) => alert({
     severity: i.severity,
     title: `${i.symbol ? displaySymbol(i.symbol) + ' — ' : ''}${i.headline}`,
     message: i.detail,
     meta: missing(i.pnlPercent) ? humanLabel(i.kind) : `${humanLabel(i.kind)} · you are ${pct(i.pnlPercent)} on this holding`,
-  }));
+  }))];
 
   if (items.length > shown.length) {
     nodes.push(el('div.muted', { style: 'font-size:13px' },
@@ -449,9 +515,12 @@ async function render() {
     twr === null ? null : pct(twr),
     twr === null ? {} : { type: twr >= 0 ? 'success' : 'danger' }));
 
+  const coverage = s && s.attentionCoverage;
   nodes.push(withCount(section('What needs your attention today',
-    'Everything the app thinks is worth a look, most urgent first: stocks flagged to exit, holdings whose original reason for buying is weakening, and drift from the allocation you set. These are prompts to review, never instructions to trade.',
-    attentionList(s && s.attention)), (s && s.attention ? s.attention.length : 0)));
+    'Everything the app thinks is worth a look — urgent items first, then warnings, then notes: holdings the price-trend rule flags, holdings whose original reason for buying is weakening, red flags in a company’s accounts, concentration, and drift from your allocation targets'
+    + (coverage && coverage.targetsStated ? '' : ' once you have set them')
+    + '. These are prompts to review, never instructions to trade. The first line says how many of your holdings each check could actually look at.',
+    attentionList(s && s.attention, coverage)), (s && s.attention ? s.attention.length : 0)));
 
   const hhi = s && s.risk ? s.risk.hhiClassification : null;
   nodes.push(withSummary(section('Risk and track record',

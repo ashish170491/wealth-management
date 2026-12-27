@@ -50,31 +50,16 @@ public class InsiderDisclosureService {
     static final String MODE_SELL = "MARKET_SALE";
 
     /**
-     * Fetch and persist PIT disclosures for one symbol. Idempotent: rows already stored
-     * (matched on their natural-key hash) are skipped, so re-runs and crash recovery never
-     * duplicate.
-     *
-     * @param currentPrice used only to derive a rupee value when the filing omits one;
-     *                     pass &lt;= 0 if unknown (value is then left null, not guessed)
-     * @return number of NEW rows persisted
+     * B-042. Rows this run whose trade date is after their own filing date while both are in the
+     * past. Such a row is kept under its trade date (still the best evidence of when the insider
+     * traded), but it is bad source data, so the run names the count in one WARN.
      */
-    public int capturePitForSymbol(String symbol, double currentPrice) {
-        String tradingSymbol = symbol.contains(":") ? symbol.substring(symbol.indexOf(':') + 1) : symbol;
-        List<Map<String, Object>> raw = nseDataService.fetchPitDisclosures(tradingSymbol);
-        if (raw.isEmpty()) return 0;
-
-        List<InsiderDisclosureEntity> candidates = new ArrayList<>();
-        for (Map<String, Object> row : raw) {
-            InsiderDisclosureEntity e = toEntity(symbol, tradingSymbol, row, currentPrice);
-            if (e != null) candidates.add(e);
-        }
-        return persistNew(candidates);
-    }
+    private final java.util.concurrent.atomic.AtomicInteger tradeAfterFilingThisRun =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Fetch today's all-market bulk and block deals. One call each covers the entire
-     * universe — unlike PIT, which NSE only serves per-symbol (see
-     * {@link NseDataService#fetchPitDisclosures}).
+     * universe.
      *
      * @return number of NEW rows persisted
      */
@@ -176,6 +161,7 @@ public class InsiderDisclosureService {
      */
     public PitCaptureSummary capturePitFromIndex(Set<String> wantedTradingSymbols,
                                                  int maxFilings, long deadlineMs) {
+        tradeAfterFilingThisRun.set(0);
         List<Map<String, Object>> index = nseDataService.fetchPitFilingIndex();
         if (index.isEmpty()) {
             return new PitCaptureSummary(0, 0, 0, 0, 0, false, null);
@@ -222,6 +208,13 @@ public class InsiderDisclosureService {
                         + "from the pulse, which reads as 'no insider traded'.",
                         appId, tradingSymbol, e.getMessage());
             }
+        }
+
+        int anomalies = tradeAfterFilingThisRun.getAndSet(0);
+        if (anomalies > 0) {
+            log.warn("Insider capture: {} disclosed trade(s) are dated after their own filing date - bad "
+                    + "source dates from NSE. They are kept under the trade date; the future-date guard "
+                    + "(B-031) does not apply because both dates are in the past.", anomalies);
         }
 
         if (truncated) {
@@ -320,7 +313,13 @@ public class InsiderDisclosureService {
      */
     LocalDate resolveTransactionDate(String symbol, String person, LocalDate txDate, LocalDate discDate) {
         LocalDate today = LocalDate.now();
-        if (txDate == null || !txDate.isAfter(today)) return txDate;
+        if (txDate == null || !txDate.isAfter(today)) {
+            if (txDate != null && discDate != null && txDate.isAfter(discDate) && !discDate.isAfter(today)) {
+                // B-042: traded after it was filed, both in the past. Kept, counted, named once per run.
+                tradeAfterFilingThisRun.incrementAndGet();
+            }
+            return txDate;
+        }
         if (discDate != null && !discDate.isAfter(today)) {
             log.debug("Insider row for {} dated {} in the future; using disclosure date {}",
                     symbol, txDate, discDate);

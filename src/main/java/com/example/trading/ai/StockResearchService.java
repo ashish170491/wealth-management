@@ -45,6 +45,8 @@ public class StockResearchService {
     private final AnalystSignalService analystSignalService;
     private final com.example.trading.concall.ConcallAnalysisService concallAnalysisService;
     private final com.example.trading.fundamentals.CapexCycleService capexCycleService;
+    /** B-069. DB-only: the reconciled signal every holdings surface shows, never the raw momentum rule. */
+    private final com.example.trading.holdings.HoldingsBuyTimingService buyTimingService;
 
     private static final String RESEARCH_SYSTEM_PROMPT =
         "You are a senior equity research analyst at a top Indian brokerage. " +
@@ -201,6 +203,24 @@ public class StockResearchService {
         data.append("\n");
     }
 
+    /** B-069. One line of the reconciled signal, plus why it differs from the stored one when it does. */
+    private void appendReconciledSignal(StringBuilder data, HoldingsEntity h) {
+        String signal = h.getRecommendation();
+        String note = null;
+        try {
+            var t = buyTimingService.buildAll().get(h.getSymbol());
+            if (t != null && t.displaySignal() != null) {
+                signal = t.displaySignal();
+                note = t.signalNote();
+            }
+        } catch (Exception e) {
+            log.warn("Stock Research: signal reconciliation unavailable for {}, the raw momentum signal is used: {}",
+                    h.getSymbol(), e.getMessage());
+        }
+        data.append(String.format("Recommendation: %s\n", signal));
+        if (note != null) data.append("Why this differs from the chart's own signal: ").append(note).append("\n");
+    }
+
     private void appendHoldingsData(StringBuilder data, String symbol) {
         try {
             Optional<HoldingsEntity> holding = holdingsRepository.findBySymbol(symbol);
@@ -226,7 +246,9 @@ public class StockResearchService {
                 // Scores & Recommendation
                 data.append(String.format("Technical Score: %s, Momentum Score: %s, Overall Score: %s\n",
                         h.getTechnicalScore(), h.getMomentumScore(), h.getOverallScore()));
-                data.append(String.format("Recommendation: %s\n", h.getRecommendation()));
+                // B-069: the reconciled signal (a quality problem may veto a buy, SPEC 6.6), not the raw
+                // momentum rule that has no sight of fundamentals. holdings.recommendation is untouched.
+                appendReconciledSignal(data, h);
                 if (h.getAnalysisNotes() != null) data.append("Notes: ").append(h.getAnalysisNotes()).append("\n");
 
                 // Support/Resistance
@@ -354,7 +376,6 @@ public class StockResearchService {
                 if (w.getSuggestedTarget1() != null) data.append(String.format("Target1: %.2f, ", w.getSuggestedTarget1()));
                 if (w.getSuggestedTarget2() != null) data.append(String.format("Target2: %.2f", w.getSuggestedTarget2()));
                 data.append("\n");
-                if (w.getRiskRewardRatio() != null) data.append(String.format("Risk:Reward: 1:%.1f\n", w.getRiskRewardRatio()));
                 if (w.getValuationRating() != null) data.append(String.format("Valuation Rating: %s\n", w.getValuationRating()));
                 if (w.getFundamentalScore() != null) data.append(String.format("Fundamental Score: %d/100\n", w.getFundamentalScore()));
                 data.append("\n");

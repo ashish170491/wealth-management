@@ -80,6 +80,14 @@ public class MultibaggerConfig {
     private int underRadarMinScore = 60;
 
     /**
+     * The composite a stock must clear before "under the radar" means anything (SPEC 12.10).
+     * Fixed by the SPEC rather than configured: the lens surfaces strong businesses nobody is
+     * following, so its floor is the recommendation threshold itself. One constant, read by the
+     * under-radar endpoint and served to the discovery page, so neither holds its own copy (B-052).
+     */
+    public static final int UNDER_RADAR_MIN_COMPOSITE = 65;
+
+    /**
      * Whether the Insider Pulse signal (SPEC §28) may adjust the composite.
      *
      * <p><b>Defaults to false — shadow mode.</b> The signal is computed, persisted and

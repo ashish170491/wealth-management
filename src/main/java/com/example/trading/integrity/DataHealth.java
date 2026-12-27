@@ -1,5 +1,6 @@
 package com.example.trading.integrity;
 
+import com.example.trading.scheduler.MarketHoursService;
 import com.example.trading.scheduler.NseHolidayCalendar;
 
 import java.time.DayOfWeek;
@@ -190,8 +191,25 @@ public final class DataHealth {
         // calendar is doing, so an old stamp here really does mean the job did not run.
         m.put("quarterlyResults", ScheduleSpec.fixed("quarterlyResults", "Quarterly results",
                 "MultibaggerScheduler (capture inside the 14:00 screening)", 14, 0, true, false));
+        // Discovery's two non-screening sources (B-052, SPEC 27.7). The insider capture writes
+        // only new filings, but bulk and block deals arrive every trading day (Gotcha 31), so a
+        // stamp that stops moving means the capture stopped. The expansion funnel's coarse scan
+        // runs inside the Saturday screening and nowhere else, so it is judged weekly - see
+        // SATURDAY_ONLY. 09:00 plus the 90-minute grace is 10:30, the end of the Saturday window.
+        m.put("insiderDisclosures", ScheduleSpec.fixed("insiderDisclosures", "Insider filings",
+                "InsiderCaptureScheduler (14:45 weekdays)", 14, 45, false, false));
+        m.put("dynamicUniverse", ScheduleSpec.fixed("dynamicUniverse", "Universe expansion",
+                "MultibaggerScheduler.weeklyFullScreening (Saturday coarse scan)", 9, 0, true, false));
         return Map.copyOf(m);
     }
+
+    /**
+     * Keys written by a Saturday-only job. {@link ScheduleSpec} describes "weekdays, plus
+     * Saturday or not", and a weekly job judged that way would read five sessions behind every
+     * Friday - the false alarm Gotcha 125 warns about. Kept as a set beside the record rather than
+     * a new record component, so no existing spec has to change shape.
+     */
+    static final java.util.Set<String> SATURDAY_ONLY = java.util.Set.of("dynamicUniverse");
 
     /**
      * A table written only when the investor asks for it (SPEC §48.9).
@@ -321,6 +339,7 @@ public final class DataHealth {
         DayOfWeek d = day.getDayOfWeek();
         if (d == DayOfWeek.SATURDAY) return spec.saturday();
         if (d == DayOfWeek.SUNDAY) return false;
+        if (SATURDAY_ONLY.contains(spec.key())) return false;   // a weekly job owes nothing on a weekday
         // A weekday NSE trading holiday has no run due: every job skips on it (B-204). The
         // Saturday carve-out is unaffected - it never depended on the exchange being open.
         return !NseHolidayCalendar.isHoliday(day);
@@ -671,6 +690,64 @@ public final class DataHealth {
                 "On a listed holiday every scheduled job skips, so no screening, pick or email is dated "
                 + "a day the market was shut. Copied from NSE" + (fetchedOn == null ? "" : " on " + fetchedOn)
                 + ". A closure NSE announces at short notice is not in it.", figure);
+    }
+
+    /**
+     * Screening rows and picks dated on a weekday NSE holiday (B-204). Before the holiday list
+     * existed the app ran on five holidays in 2026 and wrote a full screening for each, made from
+     * the previous trading day's prices, plus that day's picks. Those rows are still in the tables
+     * (archiving them is the investor's decision), so they feed the accuracy record, the
+     * walk-forward sample and the score-change windows. This check keeps them visible, and a new
+     * date appearing here means something wrote on a holiday again.
+     *
+     * <p>A Saturday holiday is never flagged: the weekly screening runs in the Saturday window
+     * whatever the exchange calendar says, by design. WATCH at most, never PROBLEM: the rows are a
+     * known leftover, not a job that failed. A null map means the count could not be made, which
+     * is reported as such and never as a clean result.
+     */
+    public static Finding holidayDatedRows(Map<LocalDate, Long> screeningRows, Map<LocalDate, Long> picks) {
+        String check = "calendar";
+        String subject = "Rows dated on a market holiday";
+        if (screeningRows == null || picks == null) {
+            return new Finding(check, subject, Severity.WATCH, "Not counted",
+                    "The screening rows and picks could not be counted by date, so this app cannot "
+                    + "say whether any are dated on a day the market was shut.", "not counted");
+        }
+        java.util.TreeSet<LocalDate> dates = new java.util.TreeSet<>();
+        long screened = 0;
+        long picked = 0;
+        java.util.Set<LocalDate> all = new java.util.HashSet<>(screeningRows.keySet());
+        all.addAll(picks.keySet());
+        for (LocalDate d : all) {
+            if (d == null || d.getDayOfWeek().getValue() >= 6 || MarketHoursService.isTradingDay(d)) continue;
+            long s = screeningRows.getOrDefault(d, 0L);
+            long p = picks.getOrDefault(d, 0L);
+            if (s + p <= 0) continue;
+            dates.add(d);
+            screened += s;
+            picked += p;
+        }
+        if (dates.isEmpty()) {
+            return new Finding(check, subject, Severity.OK, "None",
+                    "No screening row or pick is dated on a weekday NSE holiday. Saturday screenings "
+                    + "are not counted: the weekly run is meant to happen whatever the exchange "
+                    + "calendar says.", "0 dates");
+        }
+        StringBuilder list = new StringBuilder();
+        for (LocalDate d : dates) {
+            if (list.length() > 0) list.append("; ");
+            list.append(d).append(" (").append(NseHolidayCalendar.holidayName(d).orElse("NSE holiday"))
+                    .append("): ").append(screeningRows.getOrDefault(d, 0L)).append(" screening rows, ")
+                    .append(picks.getOrDefault(d, 0L)).append(" picks");
+        }
+        String figure = dates.size() + " dates, " + screened + " screening rows, " + picked + " picks";
+        return new Finding(check, subject, Severity.WATCH,
+                dates.size() + (dates.size() == 1 ? " holiday carries rows" : " holidays carry rows"),
+                "These were written on days the market was shut, from the previous trading day's "
+                + "prices, before the app knew NSE's holidays (B-204). They still count in the "
+                + "accuracy record, the walk-forward sample and the 30/60-day score-change windows. "
+                + "They are kept until a decision is made about setting them aside; a new date "
+                + "appearing here means something wrote on a holiday again. " + list + ".", figure);
     }
 
     /** Whether the multi-year lenses have enough accounts to say anything yet. */

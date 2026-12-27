@@ -59,6 +59,34 @@ public final class HeadlineSubjectResolver {
     /** A ticker shorter than this is an abbreviation before it is a company. */
     private static final int MIN_SYMBOL_LENGTH = 3;
 
+    /**
+     * Abbreviated index names and the long form headlines write them in (B-109). The exchange
+     * lists L&amp;T Finance as "L&amp;T Finance Ltd.", so "Larsen and Toubro Finance" never matched it,
+     * and Larsen &amp; Toubro was the only - and wrong - company found. Each index name starting with
+     * the short form is also indexed under the long form, so the longer name wins as it should.
+     */
+    private static final Map<String, String> LONG_FORMS = Map.of("L AND T", "LARSEN AND TOUBRO");
+
+    /**
+     * Words that, written straight after a company's name, make it a different company in the same
+     * group: "Larsen and Toubro <b>Finance</b>", "ICICI Prudential <b>Life</b>". When the matched
+     * name is followed by one of these, the headline names a group company the index could not
+     * place, and taking the parent instead files its target against the wrong stock (B-109).
+     */
+    private static final Set<String> GROUP_SEPARATORS = Set.of(
+            "FINANCE", "FINANCIAL", "FINSERV", "AMC", "LIFE", "INSURANCE", "SECURITIES", "HOLDINGS",
+            "HOUSING", "BANK", "TECHNOLOGY", "TECHNOLOGIES", "INFOTECH", "CAPITAL");
+
+    /**
+     * Words that, after an exchange's ticker, make it a traded contract rather than the listed
+     * company: "MCX Copper" is a copper futures price, not Multi Commodity Exchange's share price
+     * (B-110). The same class of guard as the index check in the target parser.
+     */
+    private static final Set<String> CONTRACT_WORDS = Set.of(
+            "COPPER", "GOLD", "GOLDM", "SILVER", "SILVERM", "ZINC", "LEAD", "ALUMINIUM", "ALUMINUM",
+            "NICKEL", "CRUDE", "CRUDEOIL", "NATURAL", "NATURALGAS", "COTTON", "MENTHA", "FUTURES",
+            "FUTURE", "OPTIONS", "OPTION", "CONTRACT", "CONTRACTS");
+
     /** Why a headline produced no subject, so the capture can report its funnel. */
     public enum Miss { NO_MATCH, AMBIGUOUS }
 
@@ -112,6 +140,10 @@ public final class HeadlineSubjectResolver {
         }
 
         Candidate best = longest(hits);
+        String after = tokenAfter(normalised, best.matchedText());
+        if (after != null && GROUP_SEPARATORS.contains(after)) {
+            return new Subject(null, null, null, Miss.AMBIGUOUS, List.of(best.symbol()));
+        }
         // Two different companies named in one headline resolve to neither, unless every other
         // match is a substring of the winner — which is the "HDFC Bank" / "HDFC" case, one
         // company written two ways rather than two companies.
@@ -133,8 +165,11 @@ public final class HeadlineSubjectResolver {
      */
     private static Candidate resolveByTicker(String headline) {
         Candidate found = null;
-        for (String token : headline.split("[^A-Za-z0-9&]+")) {
+        String[] tokens = headline.split("[^A-Za-z0-9&]+");
+        for (int i = 0; i < tokens.length; i++) {
+            String token = tokens[i];
             if (token.length() < MIN_SYMBOL_LENGTH) continue;
+            if (i + 1 < tokens.length && CONTRACT_WORDS.contains(tokens[i + 1].toUpperCase(Locale.ROOT))) continue;
             if (!token.equals(token.toUpperCase(Locale.ROOT))) continue;
             if (SYMBOL_STOPLIST.contains(token)) continue;
             UniverseSectors.Entry e = UniverseSectors.entryFor(token);
@@ -143,6 +178,17 @@ public final class HeadlineSubjectResolver {
             found = new Candidate(token, e.name(), token);
         }
         return found;
+    }
+
+    /** The token straight after the first whole-token occurrence of {@code needle}, or null. */
+    static String tokenAfter(String haystack, String needle) {
+        String h = " " + haystack + " ";
+        int at = h.indexOf(" " + needle + " ");
+        if (at < 0) return null;
+        String rest = h.substring(at + needle.length() + 2).trim();
+        if (rest.isEmpty()) return null;
+        int sp = rest.indexOf(' ');
+        return sp < 0 ? rest : rest.substring(0, sp);
     }
 
     private static Candidate longest(List<Candidate> hits) {
@@ -223,6 +269,11 @@ public final class HeadlineSubjectResolver {
             // A name collision between two listings resolves to neither later anyway; keeping the
             // first is fine because the ambiguity check works on matched text, not on this map.
             out.putIfAbsent(key, new Entry(symbol, e.name()));
+            for (Map.Entry<String, String> f : LONG_FORMS.entrySet()) {
+                if (key.startsWith(f.getKey() + " ")) {
+                    out.putIfAbsent(f.getValue() + key.substring(f.getKey().length()), new Entry(symbol, e.name()));
+                }
+            }
         }
         return Map.copyOf(out);
     }

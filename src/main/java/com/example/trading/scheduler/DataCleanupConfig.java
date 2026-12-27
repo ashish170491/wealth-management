@@ -38,12 +38,6 @@ public class DataCleanupConfig {
     private int strategyLogsRetentionDays = 30;
 
     /**
-     * Retention period for sector reversal signals (days).
-     * Default: 60 days
-     */
-    private int sectorReversalRetentionDays = 60;
-
-    /**
      * Retention period for holdings history (days).
      * Default: 1095 days (3 years).
      *

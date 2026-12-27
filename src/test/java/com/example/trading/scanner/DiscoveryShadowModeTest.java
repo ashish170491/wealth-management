@@ -105,6 +105,91 @@ class DiscoveryShadowModeTest {
         }
     }
 
+    // ------------------------------------------------- the stock page's pick history (B-201)
+
+    private static com.example.trading.persistence.RecommendationEntity rec(Source source) {
+        return com.example.trading.persistence.RecommendationEntity.builder()
+                .source(source.name()).symbol("NSE:TESTCO").issuedDate(LocalDate.of(2026, 12, 21))
+                .targetPrice(150.0).build();
+    }
+
+    private static List<com.example.trading.api.RecommendationAccuracyController.PickHistoryRow> history(boolean actionable,
+                                                                                                         boolean includeMacro) {
+        return com.example.trading.api.RecommendationAccuracyController.pickHistory(
+                List.of(rec(Source.MULTIBAGGER), rec(Source.QUANT_DISCOVERY), rec(Source.SECTOR_REVERSAL),
+                        rec(Source.MACRO_EVENT)),
+                actionable, includeMacro);
+    }
+
+    @Test
+    void stockPageMarksDiscoveryPicksAsMeasuredNotShownWhileOff() {
+        var rows = history(false, false);
+        assertThat(rows).extracting(r -> r.recommendation().getSource())
+                .containsExactly("MULTIBAGGER", "QUANT_DISCOVERY", "SECTOR_REVERSAL"); // kept, not dropped
+        assertThat(rows.get(0).shownToInvestor()).isTrue();
+        assertThat(rows.get(0).status()).isNull();
+        assertThat(rows.get(1).shownToInvestor()).isFalse();
+        assertThat(rows.get(1).status()).isEqualTo("MEASURED_NOT_SHOWN");
+        // Some of the deleted engine's picks were emailed and some were not: unknown, never "no".
+        assertThat(rows.get(2).shownToInvestor()).isNull();
+        assertThat(rows.get(2).status()).isEqualTo("ENGINE_REMOVED");
+        assertThat(rows.get(2).note()).contains("2026-09-03");
+    }
+
+    @Test
+    void aDiscoveryPickMadeWhileItWasStillEmailedIsNeverCalledUnshown() {
+        // The switch went live at 17:05 on 2026-12-18, after that day's 10:00 email had gone out.
+        var before = com.example.trading.persistence.RecommendationEntity.builder()
+                .source(Source.QUANT_DISCOVERY.name()).symbol("NSE:TESTCO")
+                .issuedDate(LocalDate.of(2026, 12, 18)).targetPrice(150.0).build();
+        var after = com.example.trading.persistence.RecommendationEntity.builder()
+                .source(Source.QUANT_DISCOVERY.name()).symbol("NSE:TESTCO")
+                .issuedDate(LocalDate.of(2026, 12, 19)).targetPrice(150.0).build();
+        var rows = com.example.trading.api.RecommendationAccuracyController.pickHistory(
+                List.of(before, after), false, false);
+        assertThat(rows.get(0).shownToInvestor()).isTrue();
+        assertThat(rows.get(0).status()).isEqualTo("SWITCHED_OFF_SINCE");
+        assertThat(rows.get(0).note()).doesNotContainIgnoringCase("not shown");
+        assertThat(rows.get(1).shownToInvestor()).isFalse();
+        assertThat(rows.get(1).status()).isEqualTo("MEASURED_NOT_SHOWN");
+    }
+
+    @Test
+    void stockPageShowsDiscoveryPicksWhenTheSwitchIsOnButNeverTheDeletedEngine() {
+        var rows = history(true, false);
+        assertThat(rows.get(1).shownToInvestor()).isTrue();
+        assertThat(rows.get(1).status()).isNull();
+        assertThat(rows.get(2).status()).isEqualTo("ENGINE_REMOVED");
+    }
+
+    @Test
+    void macroReadingsAppearOnlyWhenAskedForAndAreNeverPicks() {
+        assertThat(history(false, true)).hasSize(4);
+        assertThat(history(false, true).get(3).shownToInvestor()).isFalse();
+    }
+
+    @Test
+    void pickHistoryKeepsTheEntityFieldsAtTheTopLevelOfTheJson() throws Exception {
+        // page-stock.js reads r.issuedDate, r.source, r.targetPrice: the marker must sit beside
+        // them, not wrap them, or every column on the stock page would read "not measured".
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                .writeValueAsString(history(false, false).get(1));
+        com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+        assertThat(node.has("source")).isTrue();
+        assertThat(node.has("issuedDate")).isTrue();
+        assertThat(node.has("targetPrice")).isTrue();
+        assertThat(node.has("recommendation")).isFalse();
+        assertThat(node.get("shownToInvestor").asBoolean()).isFalse();
+        assertThat(node.get("status").asText()).isEqualTo("MEASURED_NOT_SHOWN");
+    }
+
+    @Test
+    void schedulerLogDoesNotClaimAReportWasSent() throws Exception {
+        String src = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/com/example/trading/scanner/QuantitativeDiscoveryScheduler.java"));
+        assertThat(src).doesNotContain("report sent");
+    }
+
     // ---------------------------------------------------------------------------------------------
 
     private static TargetHitAlertService alertService(RecommendationRepository recs, boolean actionable) {

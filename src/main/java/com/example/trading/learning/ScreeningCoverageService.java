@@ -102,7 +102,8 @@ public class ScreeningCoverageService {
 
         String collapsed = vector.stream()
                 .filter(c -> Boolean.TRUE.equals(c.collapsed()))
-                .map(c -> String.format("%s(sd=%.1f)", c.signal(), c.stdDev()))
+                .map(c -> String.format("%s(sd=%.1f, %s)", c.signal(), c.stdDev(),
+                        ScreeningCoverage.isWeighted(c.signal()) ? "weighted" : "zero-weight"))
                 .reduce((a, b) -> a + ", " + b)
                 .orElse("none");
 
@@ -112,12 +113,10 @@ public class ScreeningCoverageService {
                 date, scoringVersion, screened, universeSize, qualityRejected, failed,
                 vector.size(), (int) POOR_COVERAGE_PERCENT, poor, collapsed);
 
-        if (!"none".equals(collapsed)) {
-            log.error("Screening coverage [{}]: signal(s) with collapsed cross-sectional spread: {}. "
-                    + "A signal that cannot separate the universe contributes no information to the "
-                    + "composite whatever its weight says — check its upstream data source before "
-                    + "trusting this run's ranking.", date, collapsed);
-        }
+        // No alarm of its own here (B-045). MultibaggerScreenerService.logDimensionVariance raises
+        // it from the in-memory scores before this capture runs - an ERROR for a weighted
+        // dimension, a WARN for a zero-weight signal - so it fires even when this write fails, and
+        // a second copy here would only double-count the same finding on the jobs page.
     }
 
     /** Coverage rows for the most recent run that has any. Empty list when none exist yet. */

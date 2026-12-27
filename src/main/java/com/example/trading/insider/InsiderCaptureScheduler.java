@@ -156,10 +156,12 @@ public class InsiderCaptureScheduler {
         }
 
         try {
-            List<LocalDate> dates = scoreRepository.findScreeningDates();
-            if (dates != null && !dates.isEmpty()) {
+            // The latest COMPLETE run (B-180), not a newer date holding one single-stock screen.
+            java.util.Optional<LocalDate> date =
+                    com.example.trading.multibagger.ScreeningRuns.latestCompleteDate(scoreRepository);
+            if (date.isPresent()) {
                 for (MultibaggerScoreEntity s
-                        : scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(dates.get(0))) {
+                        : scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(date.get())) {
                     addStripped(out, s.getSymbol());
                 }
             }

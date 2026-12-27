@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,5 +62,54 @@ class DataHealthHolidayTest {
         DataHealth.Finding none = DataHealth.holidayCalendar(Set.of(), null, LocalDate.of(2028, 3, 1));
         assertThat(none.severity()).isEqualTo(DataHealth.Severity.WATCH);
         assertThat(none.detail()).contains("every weekday counts as a trading day");
+    }
+
+    @Test
+    @DisplayName("Rows dated on a weekday holiday are WATCH and named, with their counts")
+    void holidayDatedRowsAreListed() {
+        // 2 Oct 2026 (Gandhi Jayanti, a Friday) and 28 May 2026 (Bakri Id, a Thursday) carry rows.
+        DataHealth.Finding f = DataHealth.holidayDatedRows(
+                Map.of(LocalDate.of(2026, 10, 2), 305L, LocalDate.of(2026, 5, 28), 288L),
+                Map.of(LocalDate.of(2026, 10, 2), 66L));
+        assertThat(f.severity()).isEqualTo(DataHealth.Severity.WATCH);
+        assertThat(f.detail()).contains("2026-10-02").contains("2026-05-28").contains("Mahatma Gandhi Jayanti");
+        assertThat(f.figure()).isEqualTo("2 dates, 593 screening rows, 66 picks");
+    }
+
+    @Test
+    @DisplayName("No rows on a holiday is OK; an ordinary trading day is never flagged")
+    void tradingDaysAreNotFlagged() {
+        DataHealth.Finding f = DataHealth.holidayDatedRows(
+                Map.of(LocalDate.of(2026, 12, 24), 300L),     // a Thursday, trading day
+                Map.of(LocalDate.of(2026, 12, 24), 40L, LocalDate.of(2026, 10, 2), 0L));
+        assertThat(f.severity()).isEqualTo(DataHealth.Severity.OK);
+        assertThat(f.figure()).isEqualTo("0 dates");
+    }
+
+    @Test
+    @DisplayName("A Saturday holiday is not flagged: the Saturday window ignores holidays by design")
+    void saturdayHolidayIsNotFlagged() {
+        // 21 Mar 2026, Id-Ul-Fitr, is a Saturday: the weekly screening rightly ran.
+        DataHealth.Finding f = DataHealth.holidayDatedRows(
+                Map.of(LocalDate.of(2026, 3, 21), 290L), Map.of(LocalDate.of(2026, 3, 21), 60L));
+        assertThat(f.severity()).isEqualTo(DataHealth.Severity.OK);
+    }
+
+    @Test
+    @DisplayName("The check is never PROBLEM, however many rows sit on holidays")
+    void neverProblem() {
+        DataHealth.Finding f = DataHealth.holidayDatedRows(
+                Map.of(LocalDate.of(2026, 3, 26), 82L, LocalDate.of(2026, 5, 28), 288L,
+                        LocalDate.of(2026, 9, 14), 278L, LocalDate.of(2026, 10, 2), 305L,
+                        LocalDate.of(2026, 10, 20), 302L),
+                Map.of(LocalDate.of(2026, 10, 20), 1000L));
+        assertThat(f.severity()).isEqualTo(DataHealth.Severity.WATCH);
+        assertThat(f.headline()).contains("5");
+    }
+
+    @Test
+    @DisplayName("Null inputs mean nothing was counted, never a clean result")
+    void nullIsNotChecked() {
+        assertThat(DataHealth.holidayDatedRows(null, null).severity()).isEqualTo(DataHealth.Severity.WATCH);
     }
 }

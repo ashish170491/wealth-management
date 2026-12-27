@@ -56,8 +56,9 @@ public class MultibaggerReportService {
 
             String htmlContent = buildFullReport(scores);
             String today = LocalDate.now().format(DATE_FMT);
+            // The candidate rule (top slice AND the floor), never the floor alone (B-170).
             String subject = "Multibagger Screening Report - " + today + " | " +
-                    scores.stream().filter(s -> s.getCompositeScore() >= config.getMinScoreForCandidate()).count() + " Candidates Found";
+                    screenerService.countCandidates(scores) + " Candidates Found";
 
             String html = templateService.buildEmailTemplate(
                     "Multibagger Screening Report",
@@ -84,11 +85,13 @@ public class MultibaggerReportService {
     public String previewWeeklyReport() {
         List<MultibaggerScore> scores = screenerService.getLatestScores();
         if (scores.isEmpty()) {
-            // In-memory cache is empty after every restart, so fall back to the most recent
-            // screening date that actually has rows (Gotcha 20) rather than reporting nothing.
-            List<LocalDate> dates = scoreRepository.findScreeningDates();
-            if (dates != null && !dates.isEmpty()) {
-                scores = scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(dates.get(0))
+            // In-memory cache is empty after every restart, so fall back to the latest COMPLETE
+            // screening run (Gotcha 20, B-180) rather than reporting nothing - and never to a newer
+            // date holding one single-stock screen, where a percentile-based candidate count
+            // would be computed on one or two rows.
+            java.util.Optional<LocalDate> date = ScreeningRuns.latestCompleteDate(scoreRepository);
+            if (date.isPresent()) {
+                scores = scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(date.get())
                         .stream().map(this::toScore).collect(Collectors.toList());
             }
         }
@@ -142,12 +145,26 @@ public class MultibaggerReportService {
     }
 
     /**
+     * The stocks the "Top Multibagger Candidates" table lists: candidates by the screener's own
+     * rule, best first, capped at the report size (B-170). Expects {@code scores} sorted best first.
+     */
+    List<MultibaggerScore> topCandidates(List<MultibaggerScore> scores) {
+        return scores.stream()
+                .filter(screenerService::isCandidate)
+                .limit(config.getTopCandidatesInReport())
+                .collect(Collectors.toList());
+    }
+
+    /**
      * Build the full standalone report HTML content.
      */
     private String buildFullReport(List<MultibaggerScore> scores) {
         StringBuilder content = new StringBuilder();
 
-        // Summary cards
+        // Summary cards. The two band cards count by verdict band (score 80+ and 65-79) and are
+        // labelled as score bands, not as candidates: a candidate also has to be in the top slice
+        // of the run, and the band counts summed to 90 against 65 real candidates (B-170).
+        long candidateCount = screenerService.countCandidates(scores);
         long strongCandidates = scores.stream().filter(s -> "STRONG_MULTIBAGGER".equals(s.getVerdict())).count();
         long potentialCandidates = scores.stream().filter(s -> "POTENTIAL_MULTIBAGGER".equals(s.getVerdict())).count();
         long watchlistCount = scores.stream().filter(s -> "WATCHLIST".equals(s.getVerdict())).count();
@@ -155,17 +172,17 @@ public class MultibaggerReportService {
 
         content.append("<div class=\"summary-grid\">");
         content.append(templateService.summaryCard("Total Screened", String.valueOf(scores.size()), ""));
-        content.append(templateService.summaryCard("Strong Candidates", String.valueOf(strongCandidates), strongCandidates > 0 ? "profit" : ""));
-        content.append(templateService.summaryCard("Potential Candidates", String.valueOf(potentialCandidates), potentialCandidates > 0 ? "profit" : ""));
+        content.append(templateService.summaryCard("Candidates (top " + Math.round(config.getCandidateTopPercentile())
+                + "%, score " + config.getMinScoreForCandidate() + "+)",
+                String.valueOf(candidateCount), candidateCount > 0 ? "profit" : ""));
+        content.append(templateService.summaryCard("Scored 80+", String.valueOf(strongCandidates), ""));
+        content.append(templateService.summaryCard("Scored 65-79", String.valueOf(potentialCandidates), ""));
         content.append(templateService.summaryCard("Watchlist", String.valueOf(watchlistCount), ""));
         content.append(templateService.summaryCard("In Your Holdings", String.valueOf(inHoldings), "neutral"));
         content.append("</div>");
 
         // Top candidates section
-        List<MultibaggerScore> topCandidates = scores.stream()
-                .filter(s -> s.getCompositeScore() >= config.getMinScoreForCandidate())
-                .limit(config.getTopCandidatesInReport())
-                .collect(Collectors.toList());
+        List<MultibaggerScore> topCandidates = topCandidates(scores);
 
         if (!topCandidates.isEmpty()) {
             content.append(buildCandidatesTable("Top Multibagger Candidates", topCandidates));

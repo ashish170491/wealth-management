@@ -414,6 +414,8 @@ All features below already exist. They are kept and repositioned as **pre-purcha
 
 The 180-day row is the only positive one and rests on 57 picks from a few weeks of issue dates — about one independent period. This follows §25.6's precedent for SECTOR_REVERSAL: suppress what is shown after a negative quarter, keep measuring, decide after the next one. It also brings the email into line with §19, which since 2026-09-05 has barred an output whose content is entry, stop and target levels. **Turn it back on only on the 180- and 365-day record, read against its independent-period count (Gotcha 92).** `GET /api/research/levels/{symbol}` (one stock's levels, used on the stock page) is unaffected. `DiscoveryShadowModeTest` fails if the default moves.
 
+**The stock page marks these picks rather than hiding them (2026-12-27, B-201).** `GET /api/accuracy/by-symbol` returns every row with `shownToInvestor` / `status` / `note`, and the stock page's "This stock in the app's pick record" table draws a **Status** column: Shown; *Measured, not shown* (a discovery pick issued on or after 2026-12-19, the first day after the switch went live); *Switched off since* (an earlier discovery pick, which did go out in the 10:00 email); *Engine removed* (SECTOR_REVERSAL, whose shown/not-shown history is unknown, so `shownToInvestor` is null). A marked row draws no target. Rows are never dropped (§25.1).
+
 ### 12.4 Earnings & Shareholding ✅
 `GET /api/research/earnings/{symbol}`, `GET /api/research/shareholding/{symbol}` — quarterly trend with growth verdict (`STRONG_GROWTH` … `DECLINING`) and insider signal (`STRONG_BUY` … `STRONG_SELL`).
 
@@ -553,7 +555,7 @@ Computed during screening from candles already fetched, so it costs nothing extr
 
 **Renormalisation**: the score is computed over whichever components could be measured, exactly as `weightedComposite` handles nullable dimensions. News coverage is passed as null during bulk screening (361 Google-News RSS fetches per run is not a reasonable cost) and is renormalised away rather than guessed at.
 
-**Surfaced in**: `multibagger_scores.under_discovery_score` (nullable Integer); the weekly email's **"Under the Radar"** section (composite >= 65 AND under-discovery >= `under-radar-min-score`, default 60), which carries the Buyability column alongside; `GET /api/multibagger/under-radar`; and as the `Under-Discovery` row in per-dimension IC.
+**Surfaced in**: `multibagger_scores.under_discovery_score` (nullable Integer); the weekly email's **"Under the Radar"** section (composite >= 65 AND under-discovery >= `under-radar-min-score`, default 60), which carries the Buyability column alongside; `GET /api/multibagger/under-radar`; and as the `Under-Discovery` row in per-dimension IC. The 65 composite floor is one named constant, `MultibaggerConfig.UNDER_RADAR_MIN_COMPOSITE` (deliberately not a yml key), and both floors travel with the data: `minComposite` on `/api/multibagger/under-radar` and `underRadarFloors` on `/api/dashboard/screener`. The discovery page holds no number of its own and selects nothing, saying so, if the floors are missing (2026-12-27, B-052).
 
 ---
 
@@ -838,6 +840,8 @@ Email is a first-class surface (§21 governs its language); the dashboard (§27)
 | Multibagger screening | 09:00 SAT | `MultibaggerReportService` | §12.5 |
 | Deep research / AI discovery / universe expansion | on demand (`GET /api/research/*`) | `StockResearchController` | §12.1–12.2 |
 
+**The weekly multibagger email counts candidates by the candidate rule (2026-12-27, B-170).** Its subject, its "Top Multibagger Candidates" table (which also feeds the AI section and the Deep Research top 3) and its "Candidates (top 20%, score 60+)" card use `isCandidate`, the same rule as the screener. The verdict-band cards read "Scored 80+" and "Scored 65-79"; they are not called candidates.
+
 **FII/DII figures are NSE's or they are absent (2026-12-15, B-192).** A report shows a day's flows only when NSE published them for that date with both FII and DII present. Otherwise it says "not available": no estimate, no mood, no alert and no AI comment. A multi-day trend is shown only when every day of its window is on record, with the number of days held stated when it is not.
 
 **Historical senders with no caller.** `EmailNotificationService` still carries intraday-era trade-alert, EOD-summary, stop-loss-hit and target-achieved templates. Nothing calls them; `sendHtmlEmail` is the only live entry point. Listed here so nobody re-wires them — doing so would be a §19 violation, not a restoration.
@@ -941,6 +945,18 @@ Every job below carries `zone = "Asia/Kolkata"` and, unless the Guard column say
 
 **Learning substrate (§38.8–§38.10)** — `GET /api/learning/variants` (the six pre-registered weight vectors), `GET /api/learning/shadow`, `POST /api/learning/shadow/backfill` (DB-only), `POST /api/learning/review` (walk-forward + promotion gate; Kite-paced, refused from 14:00), `GET /api/learning/reviews` (persisted review history).
 
+**Listed 2026-12-27 (B-052): endpoints that existed but were missing from this section.**
+- `GET /api/dashboard/data-health` (§44), `/compounding?symbol=` (§41), `/sector-standing?symbol=` (§54) — DB-only.
+- `GET /api/jobs?days=`, `/api/jobs/runs?job=`, `/api/jobs/timeline?date=` — DB-only; `POST /api/jobs/rerun?job=` — 202 when started, 409 with the reason when refused (§56.9).
+- `POST /api/multibagger/evaluate?symbol=` — compute one stock's score without publishing it (§55.7); `POST /api/multibagger/screen-unscored` (§12.13); `GET /api/multibagger/under-radar` (§12.10, carries `minComposite`).
+- `GET /api/fundamentals/long-horizon?symbol=` (§42, §43) and `/coverage` (§32.6) — DB-only; `POST /api/fundamentals/backfill-universe?limit=` (§32.6) and `/backfill-gaps?limit=` (§55.4) — live NSE, 409 during 09:40–10:15.
+- `POST /api/learning/lens-backtest?firstYear=` (§58) — paced Kite, refused 14:00–15:30, writes nothing.
+- `GET /api/accuracy/macro` (§48) — macro readings scored as readings, kept out of `/summary`.
+- `GET /api/analyst/overlap` (§49.12) — DB-only; `POST /api/analyst/feed/capture` and `/feed/backfill?maxPages=` (§49.11).
+- `GET /api/themes`, `/catalog`, `/theme?name=`, `/stock?symbol=`, `/gaps`, `/candidates?months=` (§51) — DB- or classpath-only.
+- `GET /api/mf/persistence` (§52.13) — DB-only.
+- `GET /api/accuracy/by-symbol/{symbol}` now returns each row with `shownToInvestor` / `status` / `note` (B-201, §12.3); `GET /api/dashboard/summary` carries `attentionCoverage` (§27.2a); `POST /api/analyst/refile` answers 200 `CLOSED_AS_DUPLICATE` for a second copy of the same note (§49.11); `POST /api/concall/analyze/{symbol}?record=true` no longer needs `quarter` (§34.3).
+
 **Dashboard UI (§27) — all read-only, all fast, all DB-only:**
 - `GET /api/dashboard/health` — server time, market-open flag, and per-table data-freshness timestamps (drives the freshness strip on every screen)
 - `GET /api/dashboard/summary` — landing-page aggregate: portfolio KPIs, risk headline, drift + decay counts, accuracy headline. Pure composition of existing services; no new business logic
@@ -1013,7 +1029,7 @@ Table names below are the `@Table(name = …)` values in code (reconciled 2026-0
 |---|---|
 | `trades`, `active_positions`, `broker_orders` | Intraday-era. Read only by `DataCleanupScheduler` and the legacy `TradingController` reads (§16); never written. |
 | `strategy_execution_logs` | Cleanup keeps 30 days; no writer |
-| `sector_reversal_signals` | **Engine removed 2026-09-03; rows kept deliberately** — the negative IC measured on them is the evidence for the removal (§39.3). Never delete the record with the producer. |
+| `sector_reversal_signals` | **Engine removed 2026-09-03; rows meant to be kept** — the negative IC measured on them is the evidence for the removal (§39.3). **Corrected 2026-12-27 (B-182):** a 60-day cleanup arm kept pruning the table and had emptied it by 4 Nov 2026; 645 rows survive in the 13 Oct database dump, and the 1,371 SECTOR_REVERSAL picks in `recommendations` were never pruned. The arm was removed on 2026-12-27; restoring the rows needs the investor's approval. |
 | `holdings_ml_training`, `holdings_anomalies` | Orphaned 2026-08-28 (ML removed; no writer, no cleanup arm — drop manually if desired) |
 | `holdings.ml_*`, `has_anomaly`, `blended_score` columns | Orphaned 2026-08-28; never written or read |
 
@@ -1037,6 +1053,13 @@ Table names below are the `@Table(name = …)` values in code (reconciled 2026-0
 | `holding_classification` | Core-holding tier, gates, durability, observed alerts per holding per day (§35.6) |
 | `quarterly_results` | One row per (bare NSE symbol x quarter end): reported revenue, profit, EPS, margins, the reporting basis, and `available_from` — the filing's own broadcast date, which is what makes a point-in-time back-test of any result-based signal possible (§50.7). Retained forever; `announced_at` is the once-only alert dedup |
 | `market_impact_news` | 30 days |
+| `annual_fundamentals_revision` | Append-only (2026-12-27, B-177): one row per changed stored annual figure (old and new value), per changed basis, and once per (symbol, FY, basis) per filing skipped for basis (`SKIPPED_FILING_BASIS`). The repository has no delete, bulk save or update; no cleanup arm |
+| `fundamentals_backfill_status` | Per-symbol progress of the annual-history backfill (§32.6) |
+| `shareholding_split` | FII and DII holding per company per quarter from the shareholding-pattern XBRL (B-012) |
+| `analyst_targets` | One row per published price target and what the price did afterwards (§49.2). Rows are never deleted; a misfiled copy is closed as `DUPLICATE` (§49.11) |
+| `broker_symbol_map` | Research-feed stock id resolved to an exchange symbol, once, including failed lookups (§49.11) |
+| `macro_events` | One row per macro event extracted from the headlines (§48.2) |
+| `job_run`, `app_boot` | One row per scheduled-job fire and per application start (§56) |
 
 ### Portfolio tables (✅ — listed as "planned" until 2026-09-05; all have existed since the 2026-04-18 MVP)
 | Table | Purpose |
@@ -1395,6 +1418,8 @@ Tell the investor, by email, **which specific stocks have reached their target p
 - **Recommended picks** — the latest open recommendation per symbol from `QUANT_DISCOVERY` that carries a `targetPrice` (issued within the last 365 days), **only while `trading.discovery.actionable` is on** (switched off 2026-12-18, §12.3, B-201). `MULTIBAGGER` is excluded (it issues no per-pick target). `SECTOR_REVERSAL` is excluded (B-202, decided 2026-12-18): the engine was deleted on 2026-09-03 (§39.2), but its picks sat inside the 365-day lookback, so a removed engine could still email "recommended picks" until Sep 2027. Its rows stay on record for §23. In short, only an engine whose picks are shown may announce that one reached its target.
 - **Holdings** — owned stocks (`findActive()`) vs their `suggestedTarget1`.
 
+The stock page's pick record follows the same rule (2026-12-27, B-201): it lists every pick but marks the ones the investor was not shown, or whose engine was deleted, and draws no target on them (§12.3).
+
 **Hit test:** live price (recommendations via `MarketDataService.getCurrentPrice`; holdings via the synced `currentPrice`) **≥ target**.
 
 **Newly-hit only:** each target is alerted **once**. Dedup is persisted in `target_hit_events` keyed `source|symbol|targetPrice` (2 dp) — survives the daily restart and re-scans. A genuinely new/higher target for the same symbol re-alerts; a re-issued identical target does not.
@@ -1459,6 +1484,10 @@ the drift table itself is untouched and still renders in full on `holdings.html`
 The general rule for any new attention source: if the input can be a default, the item must either
 carry the provenance or not be raised. Reporting the gap in one row is not the same as discarding it.
 
+**Severity vocabulary (2026-12-27, B-121).** The list sorts on three severities: `URGENT`, `WARNING`, `INFO`. Concentration items arrive with the risk module's `RED` / `YELLOW`, which are translated (`RED` -> `URGENT`, `YELLOW` -> `WARNING`) so a breach sorts with its peers rather than with the notes; `ui.js alert()` maps the same two for the risk card on My Portfolio. Within a severity, items keep the order their sources are read in; there is no ranking inside a severity, and the copy says "urgent items first, then warnings, then notes" rather than "most urgent first".
+
+**The list prints what it looked at (2026-12-27, B-123).** `SummaryResponse.attentionCoverage` carries, per source (price trend, thesis drift, business checks), how many active holdings were checked, partly checked and not checked, and names the last two with the reason (no decay row or NO_DATA / STALE; no score near 30 days ago; listed only on BSE). The three always sum to the active holdings. It is computed from the same inputs and the same 120-day window as the list, so the two cannot disagree, and a holding the list flags is never named as unchecked. `index.html` prints the line under the list and in the empty state, so an empty list is never read as "every holding was checked".
+
 ### 27.3 Technical constraints (binding)
 
 - **Static files only.** No npm, no build step, no new Maven dependencies, no runtime CDN.
@@ -1495,10 +1524,10 @@ The six-endpoint research allowlist is hard-coded as an array in `page-stock.js`
 
 ### 27.5 Security posture
 
-- **Localhost-bound.** `server.address: 127.0.0.1`. The app previously bound `0.0.0.0`, exposing every endpoint — including account data and the destructive DELETE — to every device on the network. Trade-off accepted: no phone/tablet access.
+- **Localhost-bound.** `server.address: 127.0.0.1` in `application.yml`, pinned by `ServerBindAddressTest`. The app previously bound `0.0.0.0`, exposing every endpoint — including account data and the destructive DELETE — to every device on the network. **The setting itself was missing until 2026-12-27** (B-183): this line described it while the process listened on `0.0.0.0:8080`. Trade-off accepted: no phone/tablet access.
 - **Never add CORS** (§20 rule 8). `DELETE /api/portfolio/tax-lots/all` is unreachable from other origins *only* because a cross-origin `DELETE` triggers a preflight that no CORS config answers. The dashboard is same-origin and needs none.
 - **No authentication.** Single user, single machine, localhost-bound, no cross-origin reach. Auth here would be theatre.
-- **Residual pre-existing gap:** a `<img src>` or cross-origin form can still trigger an expensive GET/POST server-side (no CORS involved). Mitigated by a `Sec-Fetch-Site` filter rejecting non-same-origin requests to a named list of expensive paths.
+- **Residual pre-existing gap:** a page open in the same browser can still make it send a GET or a simple-form POST to `localhost` (an `<img src>` or a cross-origin form, no CORS involved), which can start an expensive job or an email. **No filter mitigates this** (corrected 2026-12-27: an earlier line here claimed a `Sec-Fetch-Site` filter; none exists). What limits it is the loopback bind, the time-of-day refusals on the expensive POSTs, and loopback-only checks on the destructive or data-moving ones (`/api/analyst/refile`, `/unpriceable`, `/api/valuation-gap/snapshot`).
 
 ### 27.6 Report previews — HTML reuse, not JSON-ification
 
@@ -1524,6 +1553,10 @@ The UI must distinguish two independent kinds of staleness and never conflate th
 A live server can serve Friday's prices on Monday morning. Every screen shows "Prices as of…" / "Scores as of…" independent of connection state, amber-tinted past one trading day.
 
 On fetch failure, `api.js` renders the last successful response from `localStorage` with a persistent amber strip naming the timestamp, or a full-page explainer pointing at `start-app.bat` when no cache exists.
+
+**What "the latest screening run" means (2026-12-27, B-180).** A single-stock screen writes rows under today's date, so the newest screening date can hold one row. Every reader of "the latest run" goes through `ScreeningRuns`: the latest date carrying at least 90% of the rows of the largest run in a window that covers the 14 days ending at the newest screening date **and always includes the date before the newest one** (so a lone single-stock date after a gap longer than a fortnight is still measured against the run before it). The window is anchored on the newest date, not today, and a universe that genuinely shrank is not hidden. §57 keeps its own copy of the rule (Gotcha 163).
+
+**Discovery's two other sources carry freshness stamps (2026-12-27, B-052).** `insiderDisclosures` (`MAX(captured_at)`, judged against the 14:45 weekday capture) and `dynamicUniverse` (`MAX(updated_at)`, judged weekly: the funnel runs on Saturday, so its amber threshold is 7 days and it never reads stale on a weekday).
 
 ### 27.8 Out of scope (Phase 1)
 
@@ -1830,6 +1863,8 @@ reader to dismiss confirmations — which is what makes the one on the expensive
 
 ### 27.15 Collapsible sections ✅ *(new 2026-09-10; extended to every page 2026-09-18)*
 
+> **Superseded in part by §27.15.1 (2026-09-18):** every section on every page is now folded by default, and the "first section with findings opens" rule below no longer applies. The rest of this section (counts on every heading, per-section memory, no auto-fold) still holds.
+
 Discovery measured **30,976px — about 31 screens** — and 84% of that was three tables:
 Recent Listings 14,017px (238 rows), Universe Expansion 7,261px (120), Insider Activity 4,926px
 (60). Every section now folds, via `collapse()` in `ui.js`, and the reader's choice is remembered
@@ -2058,12 +2093,15 @@ Flip to `true` only when §25.5's gate is met: IC over ≥100 matured outcomes f
 
 **Purpose.** Forward accuracy tracking (§23) only began Apr-2026 and needs quarters to mature. This answers a question available today: *as of a past date, would our dimensions have separated the eventual winners from their peers?*
 
-**Design.** ~20 acknowledged 2018–2023 multibaggers with the year their run began, paired with ~20 **matched controls** from the same sectors and years. Controls are not garnish: without them, "winners averaged 72 on momentum" means nothing, because the whole market may have averaged 72 that year. Scores are reconstructed from candles up to **31-Dec of the year before** the base year, so the scoring never sees the move it is meant to predict.
+**Design.** Acknowledged 2018–2023 multibaggers with the year their run began, paired with **matched controls** from the same sectors and years. The fixture is **9 winners / 10 controls** (JBCHEPHARM removed, B-027), not the ~20 / ~20 first planned, and **at most 6 winners are scoreable** until KPITTECH (listed 2019-04, base year 2020), POLYCAB (2019-04, base 2020) and SONACOMS (2021-06, base 2021) are decided: they can never meet the listing rule below. **Needs an investor decision, recorded here before anyone sees results** (rebase or replace, re-match controls; never guess a successor ticker, Gotcha 14). Controls are not garnish: without them, "winners averaged 72 on momentum" means nothing, because the whole market may have averaged 72 that year. Scores are reconstructed from candles up to **31-Dec of the year before** the base year, so the scoring never sees the move it is meant to predict.
 
 **Honesty constraints, stated in the output itself:**
 - Only the four **price/volume dimensions** (Technical Momentum, Volume Accumulation, Relative Strength, Price Structure) can be rebuilt as-of a past date. Every fundamental dimension and bonus is listed explicitly as **untested** — no point-in-time fundamentals exist before ~Mar-2025 (B-017). Partial coverage that looks complete is worse than no report.
 - Both lists were chosen in 2026 with full knowledge of outcomes. The result can show a dimension was **blind** to the winners; it **cannot** show a dimension works. Output is a hypothesis for the forward IC to test, never grounds for re-weighting (Gotcha 27).
 - Cases that cannot be scored are named in a `skipped` list, never silently dropped.
+- **Scoreability rules (2026-12-27, B-050):** at least 200 daily candles between (base−4)-01-01 and (base−1)-12-31, and a listing at least 13 months before (base−1)-12-31, derived from the longest scorer window (252 trading days at ~248 a year). The 200-candle gate stays below 252, so a case with 200–251 candles is scored on a truncated 52-week window and the output says so. A case failing the listing rule is skipped with no broker call.
+
+**Output (2026-12-27, B-050):** `skipDetails` (symbol, base year, group WINNER / CONTROL, reason LISTED_TOO_RECENTLY / INSUFFICIENT_HISTORY / NO_AS_OF_PRICE / ERROR, candles), `winnersRequested` / `winnersScored` / `controlsRequested` / `controlsScored`, and per dimension `winnerSd` / `controlSd` (null below two values, never 0), `winnerMedian` / `controlMedian` and `leaveOneOutMaxShift`, plus `minHistoryCandles` and `listingRule`.
 
 **Reading.** Per dimension: winner mean, control mean, gap, and a verdict — `SEPARATED_WINNERS` (gap ≥ 10), `FAVOURED_CONTROLS` (≤ −10), `BLIND` (in between), `TOO_FEW_CASES` (< 3 either side).
 
@@ -2080,7 +2118,7 @@ Flip to `true` only when §25.5's gate is met: IC over ≥100 matured outcomes f
 | Price Structure | 50.8 | 45.7 | +5.1 | BLIND |
 | Volume Accumulation | 3.3 | 26.0 | **−22.7** | FAVOURED_CONTROLS |
 
-**Read this as a question, not an answer.** Six winners is a tiny sample, both lists were hindsight-selected, and the four fundamental dimensions plus every bonus were untested. What it is worth following up: Volume Accumulation scored the eventual multibaggers at a mean of **3.3 out of 100** in their base year — near the floor — while scoring the non-performers 26. Either the dimension returns a low default on the data available that far back, or it actively penalises the quiet pre-breakout accumulation it was built to detect. That is a specific, checkable hypothesis for the forward IC (where the same dimension currently reads +0.030 at 90d) — **not** grounds to re-weight anything (Gotcha 27).
+**Read this as a question, not an answer.** With a handful of cases a side one stock can move a group mean far, so read the median, the spread and the leave-one-out shift beside every gap (output fields since 2026-12-27). Six winners is a tiny sample, both lists were hindsight-selected, and the four fundamental dimensions plus every bonus were untested. What it is worth following up: Volume Accumulation scored the eventual multibaggers at a mean of **3.3 out of 100** in their base year — near the floor — while scoring the non-performers 26. Either the dimension returns a low default on the data available that far back, or it actively penalises the quiet pre-breakout accumulation it was built to detect. That is a specific, checkable hypothesis for the forward IC (where the same dimension currently reads +0.030 at 90d) — **not** grounds to re-weight anything (Gotcha 27).
 
 **Known coverage limit**: Kite daily history depth varies by symbol, so base years before ~2019 frequently yield "no usable history". Skipped cases are always listed rather than dropped.
 
@@ -2128,6 +2166,7 @@ Survivors are ranked and the top 40 queued. **What was dropped is logged** — "
 - **Retirement needs persistence**: a promoted symbol must score below 45 for **8 consecutive weekly runs**. One bad week drops nothing.
 - **Rows are deactivated, never deleted.** A symbol that was promoted and later dropped is evidence about how the funnel behaves; deleting it would make the expansion look better than it was (§25.1 survivorship). The API returns retired rows alongside live ones for the same reason.
 - **Hard cap of 100 promoted symbols**, weakest retired first — a universe nobody can review is not an improvement.
+- **In observation mode the cap and the retirement rule rank on fresh scores (2026-12-27, B-055).** Promoted symbols are not screened, so the Saturday run re-scores every PROMOTED row it did not score, with `evaluateSingleStock` (never a score row or a pick), oldest score first, until `rescore-deadline-minutes` (default 60) from the start of the run. Those scores feed the eight-weak-runs rule. The cap ranks only rows scored within `cap-rank-max-age-days` (default 8); while any promoted row has a null or older score it evicts nothing and logs a WARN with the counts, and weekday promotions from the queue wait too, so the promoted set can sit above 100 between Saturdays. A null score is never read as 0.
 
 ### 30.4 IPO / recent-listing tracker
 
@@ -2254,6 +2293,8 @@ Option (c) from the plan: a user-supplied CSV export, parsed once per stock. Sam
 `POST /api/fundamentals/import-history?symbol=…` accepts a multipart `file=` or a raw `text/csv` body. The parser handles a screener.in "Data Sheet" layout (metrics down, financial years across) and reports what it *could not* read rather than failing silently.
 
 **XLSX is not parsed** — that would pull in a spreadsheet library for one import path, and "Save As CSV" is one step for the user.
+
+Imported share counts go through the same write-time checks as filed ones, after unit normalisation (§32.6, "Write-time checks on the annual writer").
 
 > ⚠️ **Derived-metric rows must be rejected before label matching, not by it.** A screener sheet carries `Sales` and `Sales Growth %` as adjacent rows. Prefix matching alone writes the *growth rate* into the sales field — a three-orders-of-magnitude error that then flows into every CAGR, margin and turnaround verdict downstream. `isDerivedMetric()` filters rows containing %, growth, margin, ratio, per share, yield, cagr, roce, roe, days or turnover. Caught by `FundamentalsImportTest.percentageRowsDoNotOverwriteFigures`.
 
@@ -2497,6 +2538,17 @@ and `equity` in only the last two, while `profit_before_tax` resolved for all ei
 depth **1 year**, all 366 pending. One 10-year symbol costs **12.7 seconds** paced, so a 30-symbol
 batch is ~6 minutes as designed.
 
+#### Write-time checks on the annual writer (2026-12-27, B-189 / B-176 / B-177)
+
+Every annual write (screening `recordFromXbrl`, the archive backfill, the integrated-year fill, the CSV import) passes through `FundamentalsHistoryService.recordYear`, which now applies:
+
+- **Share-count self-checks** (`AnnualShareCountCheck`, B-189): a face value of 0 or above Rs 100 is refused, with the count derived from it; a count at or below 0.01 crore is refused; on the filing path a count above 100,000 crore is refused, because that path has already converted to crore and the value is a malformed filing, not a unit. Only the import path divides such a count by 1e7 (Gotcha 65).
+- **Neighbour checks** (B-176): a count 5x or more away from the nearest usable stored year on each side (within 3 years, agreeing within 10%) is refused, whether or not the face value moved; a face value out of line with two agreeing neighbours is refused, with its count unless the count still matches both. A neighbour that fails the self-checks is never evidence. The newest year has no following neighbour, so a spike there is accepted until the next year arrives.
+- **A basis guard** (B-177): the screening write and the integrated-year fill keep the symbol's stored majority basis (consolidated wins a tie; unknown-basis rows do not vote) and skip a filing on the other basis; the archive backfill decides over the archive's own years plus the stored years it does not cover, so one stored year cannot out-vote a whole archive. A skipped year counts as seen (Gotcha 102).
+- **A revision record** (B-177): the append-only `annual_fundamentals_revision` table records every changed stored figure, every changed basis, and each filing skipped for basis (once per symbol, year and basis), so a genuine switch of reporting basis stays visible. A failed revision save never loses the year.
+
+A refused figure is stored as null and logged at WARN with the filed figures. Through the non-null merge (B-046) it never erases a stored figure, and for the same reason **rows stored before the checks are not repaired by them**: the 15 malformed and ~7 spike rows found by B-189 / B-176 remain until an approved, backed-up cleanup runs (§20, since it can move DILUTION readings). Rows written before `available_from` existed (`source = 'XBRL'`, 96 rows) receive the writer's own estimate once, at boot: 31 March + 5 months, flagged `available_from_estimated`. No score changes.
+
 ---
 
 ## 42. Capital-Allocation Record ✅ Active (lens, 2026-09-06)
@@ -2608,7 +2660,12 @@ fit the business; **neither is a pass and neither enters the denominator** (Gotc
 years the whole lens is `NOT_MEASURED` — a business whose filings could not be read has not failed
 (Gotcha 21, 44). Lender detection reads `capexVerdict = NA_FINANCIAL`, the marker that actually
 fires, **not** `capitalEfficiencyVerdict`, which looks like the natural field and grades a bank
-SOLID on return on equity (Gotcha 88).
+SOLID on return on equity (Gotcha 88). **A lender is a stock whose newest screening row, under any
+exchange spelling within 400 days, carries that marker** (`NseDataService.isLenderNewest`,
+2026-12-27, B-179). Until then this panel counted a stock as a lender if any row it ever had carried
+the marker, which kept seven fee financials (CAMS, CDSL, KFINTECH, NAM-INDIA, ANANDRATHI, JIOFIN,
+PAYTM) lenders for ever. The industry test and the fee-business exception are already folded into
+the marker at screening time (B-144, B-136) and no reader re-applies them.
 
 ### 43.6 Surfaces
 
@@ -2658,6 +2715,8 @@ record it describes within days.
 `fetchAnnouncementRecords()` returns announcements *with* their attachment URLs (the existing `fetchCorporateAnnouncements` flattens them to display strings and loses the link). PDF text via Apache PDFBox 3.0.3 — the one new dependency, text extraction only.
 
 > ⚠️ **An intimation is not a transcript.** "Intimation of earnings conference call to be held on…" announces a call that has not happened. Treating it as a transcript feeds an empty document to the model, which will then extract confident guidance from nothing. `AnnouncementRecord.isTranscript()` requires a `.pdf` attachment and rejects subjects containing *intimation* / *notice of* / *prior intimation*.
+
+**What counts as a transcript (2026-12-27, B-051).** A `.pdf` attachment is required and "intimation" is still rejected first. A subject that says "transcript" counts ("Transcript of the earnings call presentation" is a transcript); otherwise a slide deck (presentation), a schedule, an audio recording or a notice is rejected before the call-phrase test.
 
 A scanned (image) PDF yields no text and returns `NOT_READABLE` — an absence every caller treats as one.
 
@@ -2939,6 +2998,7 @@ There is no daily-close table for stocks the investor does not own (`holdings_hi
 - **Seed** (`WatchlistSeedRunner`, `ApplicationReadyEvent`, idempotent): a YAML symbol with no row is inserted (`source=SEED`, `added_on=today`, no price); a legacy analysis row with no `added_on` is stamped from `created_at`; a stamped row is skipped; **a removed row is never resurrected**. Nothing is analysed at boot (09:00, token may not be valid) — the 11:00 run does it. Logs one line: *"Watchlist seed: N inserted, M stamped, K unchanged"*.
 - **Add** (`POST /items`): normalise (`NSE:` default, upper-case, `-BE/-BZ` stripped per B-013); refuse 409 if already active; capture live price — **refuse 422 when Kite returns no price** rather than store a row whose return can never be measured; Nifty captured quietly (null → excess reads not measured); the technical analysis runs immediately, and its failure does not roll back the add. **Quality is never computed on add** — it arrives with the next 14:00 screening, or never if the symbol is outside the universe, and the response says which (`inUniverse`).
 - **Refresh** (`POST /items/refresh`): re-analyse one row, backfill, upsert today's snapshot with the live close and Nifty. `quality=true` runs `evaluateSingleStock` (Gotcha 50 — never `screenSingleStock`) and stores it as `adhoc_quality_score`, rendered *"ad-hoc, as of {date}"* and never mixed with the screening composite.
+- **An add refusal names its cause** (2026-12-27, B-095): 422 "check the symbol" only when Kite answered with nothing for it; **503** when the broker could not be reached (network, DNS, a dead session — the symbol was not checked); **502** when the answer was malformed.
 - **Remove** (`POST /items/remove`): soft-delete, no broker call.
 - **Guard** (B-049 pattern): add, refresh and the two all-symbol POSTs return **409 with the reason in the body** from 14:55 to the close. The UI disables the form with the same reason from the server clock.
 
@@ -3024,9 +3084,12 @@ not be computed.
   Gotcha 20); `?date=` for a specific run. DB-only, dashboard-safe.
 - `GET /api/accuracy/coverage/trend?signal=Valuation&days=90` — one signal over time, the view
   that shows a signal degrading long before its IC can say anything. DB-only.
-- The screening run's own log: one INFO line naming every signal at or below 50% coverage, and an
-  **ERROR** for any collapsed spread — the persisted sibling of `logDimensionVariance`, which
-  raises the same condition live. Both matter because the failure mode shared by bug #9 and B-060
+- The screening run's own log: one INFO line naming every signal at or below 50% coverage and
+  tagging each collapsed signal *weighted* or *zero-weight*. The alarm itself is raised once, live,
+  by `logDimensionVariance`, from the same signal list (2026-12-27, B-045): **ERROR** for a
+  collapsed weighted dimension, **WARN** for a collapsed zero-weight shadow signal or lens (it
+  separates nothing this run, so any IC on it is uninformative, but today's ranking is
+  unaffected). If the vector cannot be computed the run logs a WARN saying it was not checked. Both matter because the failure mode shared by bug #9 and B-060
   was that the number existed and nobody went looking.
 - **Dashboard, `accuracy.html`** — a *"Could the app even measure these signals?"* section sitting
   directly below the per-dimension IC panel, because the two are only meaningful together. Run
@@ -3314,6 +3377,11 @@ went were the SectorTailwind characterisation cases, quoted above so the evidenc
 6. **Delete the producer, keep the record.** `sector_reversal_signals` and the historical
    `multibagger_scores.sector_tailwind_score` column are retained. A funnel that deletes its
    losers cannot be judged (§25.1) — and the negative IC quoted above *is* the evidence for §39.2.
+   **Corrected 2026-12-27 (B-182):** the producer was deleted but a 60-day cleanup arm was not,
+   and it had emptied `sector_reversal_signals` by 4 Nov 2026. 645 rows survive in the 13 Oct
+   dump; the 1,371 SECTOR_REVERSAL picks and their outcomes in `recommendations` were never
+   pruned. The arm was removed on 2026-12-27 and `SectorReversalRecordGuardTest` stops it
+   returning.
 
 ### 39.4 Deliberately kept
 
@@ -3649,6 +3717,7 @@ its own cron says it should be, and whether the annual-accounts backfill is stil
 | Freshness | Is each table as new as the cron that writes it? | `/api/dashboard/health` freshness map vs `DataHealth.SCHEDULE` |
 | Coverage | Was each signal measured, and does it vary? | latest `screening_coverage` rows (§38.2) |
 | History | Do the multi-year lenses have accounts, and is the queue moving? | `FundamentalsBackfillService.coverage()` + `MAX(last_attempt_at)` |
+| Calendar | Does any stored row carry an NSE holiday's date? (2026-12-27, B-204) WATCH or OK, never PROBLEM; Saturday holidays and MACRO_EVENT readings are ignored; a failed count reads "Not counted", never clean | `DataHealth.holidayDatedRows` over grouped counts of `multibagger_scores` and non-MACRO_EVENT `recommendations` on the listed holidays |
 
 `GET /api/dashboard/data-health` — DB-only, read-only, page-load safe. Heavier than its
 neighbours (it resolves the whole screening universe for the depth histogram), so it backs one
@@ -4448,6 +4517,8 @@ Two further rules in the same class:
 - **A rating change is filed under the rating it moved *to*.** Reading the first rating word in
   "upgrades to Buy from Neutral" files every upgrade under the rating it left.
 
+**A broken amount is refused, never repaired (2026-12-27, B-111).** An amount immediately followed by a backslash or slash and a digit ("Rs 13\800") yields no target; "Rs 2550/share" still reads 2550. On the feed path (§49.11) the note's heading is checked against the feed's own target field: a heading that quotes a target more than 1% away, or whose amount is itself broken, stops the row from being stored, with a WARN naming the note, the house and the reason. A heading with no readable target does not refuse the row. Rows stored before the check are not touched (16 of 7,898 would have been refused).
+
 ### 49.4 Which company, and the §48 boundary
 
 `HeadlineSubjectResolver` (pure) matches the headline against the company names already in
@@ -4463,6 +4534,10 @@ forbidden from naming a business because that would be *deciding* which companie
 affects — a judgement belonging to the exposure map the investor can read on screen. Here the
 headline itself names the company, as the stated subject of an attributed price target, and the
 resolver only matches that name to a ticker. Reading a name is not inferring a relevance.
+
+**A contract is not the exchange (2026-12-27, B-110).** A ticker followed by a commodity or contract word ("MCX Copper", GOLD, CRUDE, FUTURES, OPTIONS, CONTRACT, ...) is a traded contract, not the listed company, and is not resolved.
+
+**A group company is not its parent (2026-12-27, B-109).** Names the exchange list abbreviates are also indexed in their long form ("L&T Finance" as LARSEN AND TOUBRO FINANCE), and a match followed by a word that separates a group company (Finance, AMC, Life, Holdings, ...) that the index cannot place is refused as ambiguous rather than given to the parent.
 
 **Known gap, stated rather than patched**: headlines routinely use a short form the exchange's
 list does not carry — "Samvardhana Motherson" against "Samvardhana Motherson International Ltd.",
@@ -4672,7 +4747,22 @@ on the whole ledger before it shipped:
   Kalpataru Ltd: an old company name now belongs to someone else. A refused note is one lost
   call; a wrongly re-filed one is a wrong record. A note whose only id is a temporary line is
   refused too (judged on the symbol: "Aditya Birla Re" is Aditya Birla Real Estate).
-It is not exhaustive: a label that is only the ticker ("KIOCL") carries no name to compare. Rows
+It is not exhaustive: a label that is only the ticker ("KIOCL") carries no name to compare.
+**A fourth rule, for group companies (2026-12-27, B-109):** when an id agrees with the note on one
+word, the check asks whether another label names the note more completely. If the note carries a
+word that separates a group company (Finance, AMC, Life, Holdings, ...) that the chosen label lacks
+and another label carries, the row uses that id when it is one of its own, otherwise the note is
+refused. The heading is read through a multi-word long form (Larsen and Toubro -> L&T), and a PDF
+file name that continues the heading word for word is used as the subject. Over all 7,898 feed
+rows this changed 6 decisions, all genuine misfiles (L&T Finance notes on L&T, ICICI Prudential
+AMC notes on ICICI Prudential Life and on the Bharat 22 ETF).
+**`DUPLICATE` (final, 2026-12-27, B-207):** a second copy of a note already filed under the right
+company, closed by hand through `POST /api/analyst/refile` only when the call already on the
+target ticker is the same note (house, target within 0.005, issue date, and the same feed headline
+or PDF). The endpoint answers 200 `CLOSED_AS_DUPLICATE`; a different note is still refused with
+409. The row stays on the record under the symbol it was filed under, keeps its dedup key (so the
+feed cannot write it again), is never measured, and counts nowhere: no hit rate, coverage count or
+median, recent list or supersession. Rows it had superseded are reopened. Rows
 already on file were moved one by one through `POST /api/analyst/refile`, from a hand-checked list
 (`scripts/b200-refile.sh`), which clears everything measured against the wrong stock and reopens
 what the wrong row had superseded. Supersession is then re-derived before re-measurement, which
@@ -7292,7 +7382,8 @@ only way to get evidence at the mandate's horizon without waiting for it.
 ### 58.4 Limits printed beside every reading
 
 Survivors only (companies delisted since are absent); price returns only, dividends excluded on both
-sides including the index; lender status read from today's classification; §43's 70% share is still
+sides including the index; lender status read from today's classification (the same newest-row rule as
+the §43 panel since B-179, so the two agree about fee financials); §43's 70% share is still
 a judgement (§43.4); and older filings often lack the balance sheet (§32.5), so early-year verdicts
 lean on the profit-and-loss checks.
 

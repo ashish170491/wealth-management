@@ -86,7 +86,7 @@ public final class AnalystTrackRecord {
 
         Map<String, List<AnalystTargetEntity>> byHouse = new TreeMap<>();
         for (AnalystTargetEntity r : rows) {
-            if (r.getBrokerage() == null) continue;
+            if (r.getBrokerage() == null || !AnalystTargetStatus.counts(r.getStatus())) continue;
             byHouse.computeIfAbsent(r.getBrokerage(), k -> new ArrayList<>()).add(r);
         }
 
@@ -105,7 +105,11 @@ public final class AnalystTrackRecord {
         return withTotal;
     }
 
-    static HouseRecord record(String house, List<AnalystTargetEntity> rows, int minResolved) {
+    static HouseRecord record(String house, List<AnalystTargetEntity> allRows, int minResolved) {
+        // A duplicate filed under the wrong company is not a call on this stock and not a second
+        // call by the house (B-207): it is left out of every count, not merely the hit rate.
+        List<AnalystTargetEntity> rows = allRows.stream()
+                .filter(r -> AnalystTargetStatus.counts(r.getStatus())).toList();
         int reached = 0, missed = 0, pending = 0, superseded = 0, unpriced = 0, unpriceable = 0;
         List<Double> excess = new ArrayList<>();
         List<Double> daysToReach = new ArrayList<>();

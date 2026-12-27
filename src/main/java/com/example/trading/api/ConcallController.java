@@ -31,7 +31,8 @@ public class ConcallController {
      * Read the latest transcript for a stock and summarise it.
      *
      * @param record when true, also files each concrete guidance line in the ledger
-     * @param quarter label to file promises under, e.g. {@code Q1FY26} (required with record=true)
+     * @param quarter label to file promises under, e.g. {@code Q1FY26}; optional - when omitted with
+     *                record=true it is derived from the transcript's own filing date (B-051)
      */
     @PostMapping("/analyze/{symbol}")
     public ResponseEntity<ConcallAnalysisService.ConcallResult> analyze(
@@ -40,7 +41,7 @@ public class ConcallController {
             @RequestParam(required = false) String quarter) {
         String sym = normalize(symbol);
         log.info("API: Concall analysis requested for {} (record={})", sym, record);
-        return ResponseEntity.ok(record && quarter != null
+        return ResponseEntity.ok(record
                 ? concallService.analyzeAndRecord(sym, quarter)
                 : concallService.analyzeLatest(sym));
     }

@@ -288,6 +288,112 @@ class FeedSubjectCheckTest {
         }
     }
 
+    @Nested
+    @DisplayName("A group company is not its parent: the more complete name wins (B-109, B-207)")
+    class GroupCompanies {
+
+        // Verbatim from the id map.
+        private final Entry lt = new Entry("LT", "LT", "Larsen");
+        private final Entry ltf = new Entry("LFH", "LTF", "L&T Finance");
+        private final Entry prudentialLife = new Entry("IPL01", "ICICIPRULI", "ICICI Prudentia");
+        private final Entry iciciAmc = new Entry("IPA02", "ICICIAMC", "ICICIAMC");
+        private final Entry bharat22 = new Entry("ICI15", "ICICIB22", "Bhar at 22 ETF");
+        private final Entry bajajHousing = new Entry("BHFL", "BAJAJHFL", "Bajaj Housing");
+        private final Entry bajajFinance = new Entry("BAF", "BAJFINANCE", "Bajaj Finance");
+        private final List<Entry> directory = List.of(lt, ltf, LTTS, prudentialLife, iciciAmc, bharat22,
+                bajajHousing, bajajFinance);
+
+        private Decision check(String heading, String url, Entry... ids) {
+            return FeedSubjectCheck.decide(heading, url, List.of(ids), directory);
+        }
+
+        @Test
+        @DisplayName("#1494: an L&T Finance note on L&T's id is refused - 'Larsen' agrees on one word, 'Finance' names LTF")
+        void ltFinanceUnderLt() {
+            Decision d = check("Buy Larsen and Toubro Finance; target of Rs 330: Emkay Global Financial",
+                    "https://images.moneycontrol.com/static-mcnews/2026/04/20260428070222_LT-Finance-2804026-emkay.pdf", lt);
+            assertThat(d.kind()).isEqualTo(Kind.REFUSE_OTHER_COMPANY);
+            assertThat(d.others()).containsExactly("LTF");
+        }
+
+        @Test
+        @DisplayName("#3001: the heading says only 'Larsen and Toubro', the PDF says L&T Finance Holdings - the file name continues it")
+        void slugContinuesTheHeading() {
+            Decision d = check("Buy Larsen and Toubro; target of Rs 240: Sharekhan",
+                    "https://images.moneycontrol.com/static-mcnews/2025/06/20250623063255_Larsen-and-Toubro-Finance-Holdings-23062025-khan.pdf",
+                    lt);
+            assertThat(d.kind()).isEqualTo(Kind.REFUSE_OTHER_COMPANY);
+            assertThat(d.others()).containsExactly("LTF");
+        }
+
+        @Test
+        @DisplayName("#598: a genuine L&T note stays on L&T - the rule only fires when the note carries the separating word")
+        void genuineLtNoteIsKept() {
+            Decision d = check("Buy Larsen and Toubro; target of Rs 4570: LKP Research",
+                    "https://images.moneycontrol.com/static-mcnews/2026/07/20260730064603_Larsen-and-Toubro-3007026-lkp.pdf", lt);
+            assertThat(d.kind()).isEqualTo(Kind.USE);
+            assertThat(d.symbol()).isEqualTo("LT");
+        }
+
+        @Test
+        @DisplayName("#7072: an ICICI Pru AMC note on ICICI Prudential Life's id is refused")
+        void amcUnderPrudentialLife() {
+            Decision d = check("Buy ICICI Pru AMC; target of Rs 3800: Emkay Global Financial",
+                    "https://images.moneycontrol.com/static-mcnews/2026/10/20261013052412_ICICI-Pru-AMC-1310026-emkay.pdf",
+                    prudentialLife);
+            assertThat(d.kind()).isEqualTo(Kind.REFUSE_OTHER_COMPANY);
+            assertThat(d.others()).containsExactly("ICICIAMC");
+        }
+
+        @Test
+        @DisplayName("Carrying both ids, the AMC note uses the AMC's id though Prudential Life's comes first")
+        void amcAmongOwnIds() {
+            Decision d = check("Buy ICICI Pru AMC; target of Rs 3800: Emkay Global Financial", null,
+                    prudentialLife, iciciAmc);
+            assertThat(d.kind()).isEqualTo(Kind.USE);
+            assertThat(d.symbol()).isEqualTo("ICICIAMC");
+        }
+
+        @Test
+        @DisplayName("#106: ICICI Prudential AMC on the Bharat 22 ETF's id is refused - it agreed only on the ticker's first letters")
+        void amcUnderBharat22() {
+            Decision d = check("Buy ICICI Prudential AMC; target of Rs 3800: Motilal Oswal",
+                    "https://images.moneycontrol.com/static-mcnews/2026/08/20260819064158_ICICI-Prudential-AMC-1907026-moti.pdf",
+                    bharat22);
+            assertThat(d.kind()).isEqualTo(Kind.REFUSE_OTHER_COMPANY);
+            assertThat(d.others()).containsExactly("ICICIAMC");
+        }
+
+        @Test
+        @DisplayName("#829: an ICICI Prudential Life note stays on its own id - the AMC's label carries none of its separating words")
+        void prudentialLifeIsKept() {
+            Decision d = check("Buy ICICI Prudential Life Insurance Company; target of Rs 705: ICICI Securities", null,
+                    prudentialLife);
+            assertThat(d.kind()).isEqualTo(Kind.USE);
+            assertThat(d.symbol()).isEqualTo("ICICIPRULI");
+        }
+
+        @Test
+        @DisplayName("#574: 'Bajaj Finance' does not name 'Bajaj Housing Finance' more completely than the cut-off "
+                + "'Bajaj Housing' - the case the whole-ledger dry run caught")
+        void bajajHousingIsKept() {
+            Decision d = check("Buy Bajaj Housing Finance; target of Rs 125: ICICI Securities",
+                    "https://images.moneycontrol.com/static-mcnews/2026/07/20260730093523_Bajaj-Housing-Finance-3007026-icici.pdf",
+                    bajajHousing);
+            assertThat(d.kind()).isEqualTo(Kind.USE);
+            assertThat(d.symbol()).isEqualTo("BAJAJHFL");
+        }
+
+        @Test
+        @DisplayName("A PDF named after another company never replaces the heading (#1711's Hyundai file under Bharti Airtel)")
+        void unrelatedSlugIsIgnored() {
+            Decision d = check("Buy Larsen and Toubro; target of Rs 4570: LKP Research",
+                    "https://images.moneycontrol.com/static-mcnews/2026/03/20260302051924_Hyundai-Motor-0203026-moti.pdf", lt);
+            assertThat(d.subject()).isEqualTo("Larsen and Toubro");
+            assertThat(d.symbol()).isEqualTo("LT");
+        }
+    }
+
     @Test
     @DisplayName("KNOWN LIMIT, #476: IOCL notes on KIOCL's id pass, because the label is only the ticker. "
             + "A failure here may be a fix - the repair moved these rows by hand")

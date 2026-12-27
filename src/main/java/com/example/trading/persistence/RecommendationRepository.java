@@ -21,6 +21,15 @@ public interface RecommendationRepository extends JpaRepository<RecommendationEn
 
     List<RecommendationEntity> findBySourceOrderByIssuedDateDesc(String source);
 
+    /**
+     * Picks per issue date, for the given dates only, leaving out one source: [LocalDate, Long].
+     * The holiday check (B-204) leaves out MACRO_EVENT, which is a reading, not a screening pick.
+     */
+    @Query("SELECT r.issuedDate, COUNT(r) FROM RecommendationEntity r "
+            + "WHERE r.issuedDate IN :dates AND r.source <> :excludedSource GROUP BY r.issuedDate")
+    List<Object[]> countByIssuedDateInExcludingSource(@Param("dates") java.util.Collection<LocalDate> dates,
+                                                      @Param("excludedSource") String excludedSource);
+
     /** Picks older than {@code cutoff} that still need outcome measurement at the given horizon. */
     @Query("""
            SELECT r FROM RecommendationEntity r

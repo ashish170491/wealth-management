@@ -45,7 +45,9 @@ const RELEVANT = {
   'index.html': ['holdingsSynced', 'holdingsHistory'],
   'holdings.html': ['holdingsSynced', 'holdingsAnalyzed', 'holdingsHistory', 'quarterlyResults'],
   'screener.html': ['multibaggerScores'],
-  'discovery.html': ['multibaggerScores'],
+  // Two of discovery's sections are not screening rows (SPEC 27.7, B-052): insider filings are
+  // captured at 14:45 on weekdays, the expansion funnel only on Saturdays.
+  'discovery.html': ['multibaggerScores', 'insiderDisclosures', 'dynamicUniverse'],
   'accuracy.html': ['recommendationOutcomes', 'analystTargets'],
   'market.html': ['holdingsSynced'],
   'watchlist.html': ['watchlistAnalyzed', 'watchlistSnapshot', 'multibaggerScores'],
@@ -89,10 +91,20 @@ const FRESHNESS_LABELS = {
   // different facts: a Monday pull legitimately holds Friday's NAV, and stamping this with that
   // date would read "3 days ago" on a job that worked (B-119).
   fundNav: 'Fund NAVs',
+  insiderDisclosures: 'Insider filings',
+  dynamicUniverse: 'Universe expansion',
 };
 
 /** Past this many days a timestamp is called out in amber. */
 const STALE_AFTER_DAYS = 1;
+
+/**
+ * Keys written by a weekly job get a week's grace instead (B-052). The expansion funnel's scan
+ * runs only on Saturdays, so a one-day rule would turn it amber five days a week for no fault -
+ * the false alarm that trains the eye past the colour (Gotcha 125). Matches DataHealth's
+ * SATURDAY_ONLY set on the server.
+ */
+const STALE_AFTER_DAYS_BY_KEY = { dynamicUniverse: 7 };
 
 /**
  * Keys written only when the investor presses a button — never by a scheduled job.
@@ -207,7 +219,8 @@ function paintFreshness(health, page) {
     const value = (health.freshness || {})[key];
     const age = daysAgo(value);
     const onDemand = ON_DEMAND.has(key);
-    const stale = !onDemand && age !== null && age > STALE_AFTER_DAYS;
+    const staleAfter = STALE_AFTER_DAYS_BY_KEY[key] ?? STALE_AFTER_DAYS;
+    const stale = !onDemand && age !== null && age > staleAfter;
     const title = onDemand
       ? (value
         ? `${FRESHNESS_LABELS[key] || key} last updated ${dateTimeIst(value)}. This one runs only `

@@ -41,6 +41,22 @@ public interface MultibaggerScoreRepository extends JpaRepository<MultibaggerSco
     @Query("SELECT DISTINCT m.screeningDate FROM MultibaggerScoreEntity m ORDER BY m.screeningDate DESC")
     List<LocalDate> findScreeningDates();
 
+    /** Rows per screening date, for the given dates only: [LocalDate, Long]. The holiday check (B-204). */
+    @Query("SELECT m.screeningDate, COUNT(m) FROM MultibaggerScoreEntity m "
+            + "WHERE m.screeningDate IN :dates GROUP BY m.screeningDate")
+    List<Object[]> countRowsByScreeningDateIn(@Param("dates") java.util.Collection<LocalDate> dates);
+
+    /**
+     * Every screening date with its row count, newest first - one grouped query (B-180). Each
+     * element is {@code [LocalDate date, Long rows]}. Read through
+     * {@code com.example.trading.multibagger.ScreeningRuns}, which picks the latest COMPLETE run:
+     * a single-stock screen writes a row under today's date, so the newest date with any rows is
+     * not necessarily a screening run.
+     */
+    @Query("SELECT m.screeningDate, COUNT(m) FROM MultibaggerScoreEntity m "
+            + "GROUP BY m.screeningDate ORDER BY m.screeningDate DESC")
+    List<Object[]> findScreeningDateRowCounts();
+
     /**
      * Recent rows for many symbols at once, oldest first (SPEC 41 bulk lens).
      *

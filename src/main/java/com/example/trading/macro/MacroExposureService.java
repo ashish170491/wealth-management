@@ -221,14 +221,13 @@ public class MacroExposureService {
      * that says nothing about exposure. Same reasoning that makes SPEC §12.8 refuse to compute a
      * debt-to-equity verdict for financials at all - which is also where the marker comes from.
      */
-    private static boolean isLender(MultibaggerScoreEntity row, String sector) {
-        if ("BANKING".equals(sector) || "FINANCIALS".equals(sector)) return true;
-        if (row == null) return false;
-        // The shared lender test, with the fee-business exception read from the row's returns (B-136).
-        return ("NA_FINANCIAL".equalsIgnoreCase(row.getCapexVerdict())
-                || com.example.trading.ai.NseDataService.isLenderIndustry(row.getIndustry()))
-                && !com.example.trading.ai.NseDataService.isFeeFinancialByReturns(
-                        row.getRoaPercent(), row.getRoePercent());
+    static boolean isLender(MultibaggerScoreEntity row, String sector) {
+        // A bank is a lender whatever its row says, including when it has none.
+        if ("BANKING".equals(sector)) return true;
+        // Otherwise the one shared row test (B-179). Not the FINANCIALS sector and not the industry
+        // name: both also catch fee businesses (asset managers, registrars, exchanges), which are
+        // not funded by debt (B-136). The marker already carries that exception.
+        return com.example.trading.ai.NseDataService.isLenderRow(row);
     }
 
     private volatile LocalDate newsReadOnCached;

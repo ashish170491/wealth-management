@@ -367,6 +367,28 @@ class AnalystCoverageSurfaceTest {
         assertThat(c.medianTarget()).isEqualTo(120.0);
     }
 
+    /**
+     * B-207: a second copy of a note filed under the wrong company is no firm covering this one.
+     * #7072 read a Rs 3,800 ICICI Pru AMC target as a 730% "upside" on ICICI Prudential Life; it
+     * must neither add a house nor move the median, the range or the targets-ever count.
+     */
+    @Test
+    @DisplayName("B-207: a duplicate filed under the wrong company adds no firm and moves no median")
+    void duplicateIsNoCoverage() {
+        AnalystTargetEntity dup = open("Emkay", 3800.0);
+        dup.setStatus(AnalystTargetStatus.DUPLICATE.name());
+        AnalystTargetViewService.Coverage c = AnalystTargetViewService.coverage(
+                List.of(open("LKP", 500.0), dup), "NSE:X");
+
+        assertThat(c.openTargets()).isEqualTo(1);
+        assertThat(c.houses()).isEqualTo(1);
+        assertThat(c.houseNames()).containsExactly("LKP");
+        assertThat(c.medianTarget()).isEqualTo(500.0);
+        assertThat(c.highestTarget()).isEqualTo(500.0);
+        assertThat(c.targetsEver()).isEqualTo(1);
+        assertThat(c.housesEver()).isEqualTo(1);
+    }
+
     private static AnalystTargetEntity open(String house, double target) {
         return AnalystTargetEntity.builder()
                 .symbol("NSE:X").brokerage(house).targetPrice(target)

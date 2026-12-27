@@ -170,7 +170,8 @@ public class WatchlistController {
         log.info("Watchlist request refused ({}): {}", e.status(), e.getMessage());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", e.status());
-        body.put("error", e.status() == 409 ? "Blocked" : e.status() == 404 ? "Not found" : "Rejected");
+        body.put("error", e.status() == 409 ? "Blocked" : e.status() == 404 ? "Not found"
+                : e.status() >= 500 ? "Broker problem" : "Rejected");
         body.put("reason", e.getMessage());
         return ResponseEntity.status(HttpStatus.valueOf(e.status())).body(body);
     }

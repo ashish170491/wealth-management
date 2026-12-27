@@ -39,7 +39,44 @@ public final class DashboardDto {
             RiskHeadline risk,
             AccuracyHeadline accuracy,
             List<AttentionItem> attention,
-            Map<String, String> freshness) {
+            Map<String, String> freshness,
+            /** What the attention list could and could not check (B-123). Never null from summary(). */
+            AttentionCoverage attentionCoverage) {
+    }
+
+    /**
+     * The denominators behind the attention list (B-123).
+     *
+     * <p>An empty attention list used to say "no exit signals, no thesis drift, and your
+     * allocation is within the tolerance you set" whatever had actually been checked. Each source
+     * now reports how many holdings it checked, how many it only partly checked, and which it
+     * could not check at all, by name. For every source, {@code checked + partlyChecked +
+     * notChecked == activeHoldings}.
+     *
+     * @param targetsStated null when the allocation comparison could not be computed at all;
+     *                      false when the targets are the seeded defaults (Gotcha 68)
+     */
+    public record AttentionCoverage(
+            int activeHoldings,
+            SourceCoverage priceTrend,
+            SourceCoverage thesisDrift,
+            SourceCoverage business,
+            int businessWindowDays,
+            Boolean targetsStated,
+            boolean concentrationChecked) {
+    }
+
+    /** One attention source's coverage; the two lists are as long as the two counts beside them. */
+    public record SourceCoverage(
+            int checked,
+            int partlyChecked,
+            int notChecked,
+            List<UncheckedHolding> partly,
+            List<UncheckedHolding> unchecked) {
+    }
+
+    /** A holding a source could not fully check, with the reason in plain English. */
+    public record UncheckedHolding(String symbol, String reason) {
     }
 
     public record PortfolioKpis(
@@ -129,7 +166,17 @@ public final class DashboardDto {
     public record ScreenerResponse(
             LocalDate screeningDate,
             int totalScreened,
-            List<Object> scores) {
+            List<Object> scores,
+            /** The floors the discovery page's "under the radar" lane uses (SPEC 12.10, B-052). */
+            UnderRadarFloors underRadarFloors) {
+    }
+
+    /**
+     * The two floors behind "under the radar", served so the page cannot hold a second copy of
+     * them (B-052). The composite floor is SPEC 12.10's fixed 65; the under-discovery floor is
+     * {@code trading.multibagger.under-radar-min-score}.
+     */
+    public record UnderRadarFloors(int minComposite, int minUnderDiscovery) {
     }
 
     /** One point of a per-stock history series. Compact keys - these arrive in bulk. */

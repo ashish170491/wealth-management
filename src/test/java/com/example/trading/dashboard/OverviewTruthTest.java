@@ -7,7 +7,13 @@ import com.example.trading.portfolio.PortfolioProfileEntity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.example.trading.holdings.HoldingsDecayService;
+import com.example.trading.persistence.MultibaggerScoreEntity;
+import com.example.trading.portfolio.risk.DiversificationDto;
+
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -184,5 +190,139 @@ class OverviewTruthTest {
                 "Accounting red flag: cash conversion", "re-read", null));
         var items = DashboardService.attention(List.of(), List.of(), drift(true), null, business);
         assertThat(items).anySatisfy(i -> assertThat(i.kind()).isEqualTo("FORENSIC_FLAG"));
+    }
+
+    // ------------------------------------------------------------------ B-121
+
+    private static DiversificationDto.RiskResponse risk(DiversificationDto.Alert... alerts) {
+        return new DiversificationDto.RiskResponse(247047.1, 30, null, null, null, Map.of(),
+                List.of(alerts), null);
+    }
+
+    @Test
+    @DisplayName("B-121: a RED concentration alert sorts ahead of every warning, never beside the INFO row")
+    void redConcentrationIsUrgent() {
+        HoldingsEntity selling = holding("BSE:NMDC", 10, 70.0, 71.0);
+        selling.setRecommendation("SELL");
+        List<DashboardDto.AttentionItem> items = DashboardService.attention(List.of(selling), List.of(),
+                drift(false), risk(new DiversificationDto.Alert("RED", "STOCK", "One stock is 31% of the book")));
+
+        assertThat(items.get(0).kind()).isEqualTo("CONCENTRATION_RISK");
+        // Translated into the list's own vocabulary, so the page colours and sorts it as urgent.
+        assertThat(items.get(0).severity()).isEqualTo("URGENT");
+        assertThat(items.get(items.size() - 1).kind()).isEqualTo("ALLOCATION_TARGETS_UNSET");
+    }
+
+    @Test
+    @DisplayName("B-121: a YELLOW concentration alert sorts with the warnings, ahead of the INFO row")
+    void yellowConcentrationIsAWarning() {
+        List<DashboardDto.AttentionItem> items = DashboardService.attention(List.of(), List.of(),
+                drift(false), risk(new DiversificationDto.Alert("YELLOW", "HHI", "Moderately concentrated")));
+
+        assertThat(items).extracting(DashboardDto.AttentionItem::kind)
+                .containsExactly("CONCENTRATION_RISK", "ALLOCATION_TARGETS_UNSET");
+        assertThat(items.get(0).severity()).isEqualTo("WARNING");
+    }
+
+    @Test
+    @DisplayName("B-121: the targets-unset row names no on-screen control that does not exist")
+    void unsetTargetsRowNamesNoControl() {
+        DashboardDto.AttentionItem row = DashboardService.attention(List.of(), List.of(), drift(false), null).get(0);
+        assertThat(row.detail()).doesNotContainIgnoringCase("My Portfolio");
+        assertThat(row.detail()).doesNotContainIgnoringCase("Set them on");
+    }
+
+    // ------------------------------------------------------------------ B-123
+
+    private static HoldingsEntity held(String symbol, String recommendation) {
+        HoldingsEntity h = holding(symbol, 10, 100.0, 99.0);
+        h.setQuantity(10);
+        h.setRecommendation(recommendation);
+        return h;
+    }
+
+    private static HoldingsDecayService.DecayAlert decay(String symbol, HoldingsDecayService.Verdict v, Integer delta30) {
+        HoldingsDecayService.DecayAlert d = new HoldingsDecayService.DecayAlert();
+        d.setSymbol(symbol);
+        d.setVerdict(v);
+        d.setDelta30d(delta30);
+        d.setReason("reason");
+        return d;
+    }
+
+    private static MultibaggerScoreEntity row(String symbol) {
+        MultibaggerScoreEntity r = new MultibaggerScoreEntity();
+        r.setSymbol(symbol);
+        r.setScreeningDate(LocalDate.of(2026, 12, 24));
+        return r;
+    }
+
+    @Test
+    @DisplayName("B-123: every source's checked + partly + not-checked equals the active count, and gaps are named")
+    void coverageAddsUpAndNamesTheGaps() {
+        HoldingsEntity a = held("NSE:AAA", "HOLD");
+        HoldingsEntity b = held("NSE:BBB", "BUY");
+        HoldingsEntity c = held("NSE:CCC", null);           // never analysed
+        HoldingsEntity bse = held("BSE:NSE", "HOLD");
+        bse.setNseListed(false);                              // listed only on BSE (B-195)
+
+        var decay = List.of(
+                decay("NSE:AAA", HoldingsDecayService.Verdict.INTACT, 2),     // really checked
+                decay("NSE:BBB", HoldingsDecayService.Verdict.INTACT, null),  // no score 30 days ago
+                decay("NSE:CCC", HoldingsDecayService.Verdict.NO_DATA, null),
+                decay("BSE:NSE", HoldingsDecayService.Verdict.STALE, null));
+        Map<String, MultibaggerScoreEntity> rows = Map.of("NSE:AAA", row("NSE:AAA"), "NSE:BBB", row("NSE:BBB"));
+
+        DashboardDto.AttentionCoverage cov = DashboardService.attentionCoverage(
+                List.of(a, b, c, bse), decay, drift(false), null, rows);
+
+        assertThat(cov.activeHoldings()).isEqualTo(4);
+        for (DashboardDto.SourceCoverage s : List.of(cov.priceTrend(), cov.thesisDrift(), cov.business())) {
+            assertThat(s.checked() + s.partlyChecked() + s.notChecked()).isEqualTo(4);
+            assertThat(s.partly()).hasSize(s.partlyChecked());
+            assertThat(s.unchecked()).hasSize(s.notChecked());
+        }
+        // Price trend: CCC has no reading.
+        assertThat(cov.priceTrend().checked()).isEqualTo(3);
+        assertThat(cov.priceTrend().unchecked()).extracting(DashboardDto.UncheckedHolding::symbol).containsExactly("NSE:CCC");
+        // Thesis drift: an INTACT with no 30-day anchor is only partly checked, NO_DATA/STALE are not checked.
+        assertThat(cov.thesisDrift().checked()).isEqualTo(1);
+        assertThat(cov.thesisDrift().partly()).extracting(DashboardDto.UncheckedHolding::symbol).containsExactly("NSE:BBB");
+        assertThat(cov.thesisDrift().partly().get(0).reason()).containsIgnoringCase("30 days ago");
+        assertThat(cov.thesisDrift().unchecked()).extracting(DashboardDto.UncheckedHolding::symbol)
+                .containsExactlyInAnyOrder("NSE:CCC", "BSE:NSE");
+        // Business checks: no screening row inside the window, and the BSE-only holding says why.
+        assertThat(cov.business().checked()).isEqualTo(2);
+        assertThat(cov.business().unchecked()).extracting(DashboardDto.UncheckedHolding::symbol)
+                .containsExactlyInAnyOrder("NSE:CCC", "BSE:NSE");
+        assertThat(cov.business().unchecked()).filteredOn(u -> u.symbol().equals("BSE:NSE"))
+                .allSatisfy(u -> assertThat(u.reason()).containsIgnoringCase("only on BSE"));
+        assertThat(cov.businessWindowDays()).isEqualTo(DashboardService.BUSINESS_WINDOW_DAYS);
+        // Unset targets are carried as unset, never as "within tolerance".
+        assertThat(cov.targetsStated()).isFalse();
+        assertThat(cov.concentrationChecked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("B-123: a holding missing from the decay list is not checked, never intact")
+    void missingDecayRowIsNotChecked() {
+        DashboardDto.AttentionCoverage cov = DashboardService.attentionCoverage(
+                List.of(held("NSE:AAA", "HOLD")), List.of(), null, null, Map.of());
+        assertThat(cov.thesisDrift().notChecked()).isEqualTo(1);
+        assertThat(cov.targetsStated()).isNull();   // drift unavailable: unknown, not false
+    }
+
+    @Test
+    @DisplayName("B-123: a drift finding the list shows is never named as unchecked beneath it")
+    void aDriftFindingIsCheckedWhateverTheListing() {
+        HoldingsEntity bse = held("BSE:XYZ", "HOLD");
+        bse.setNseListed(false);
+        var decay = List.of(decay("BSE:XYZ", HoldingsDecayService.Verdict.DECAYING, -12));
+        DashboardDto.AttentionCoverage cov = DashboardService.attentionCoverage(
+                List.of(bse), decay, drift(true), null, Map.of());
+        assertThat(DashboardService.attention(List.of(bse), decay, drift(true), null))
+                .anySatisfy(i -> assertThat(i.kind()).isEqualTo("THESIS_DECAY"));
+        assertThat(cov.thesisDrift().checked()).isEqualTo(1);
+        assertThat(cov.thesisDrift().unchecked()).isEmpty();
     }
 }

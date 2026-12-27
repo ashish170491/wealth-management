@@ -156,21 +156,18 @@ public class FundamentalsController {
 
     /**
      * The lender marker for one stock, from its newest screening row under any spelling - the
-     * same row the screener judged it on (B-144). DB-only. No row means "not known to be a
-     * lender", which leaves the cash-conversion check running, as it always did.
+     * same row the screener judged it on (B-144) - through the one shared test (B-179). The
+     * marker already carries the industry test and the fee-business exception, so they are not
+     * re-applied here. DB-only. No row means "not known to be a lender", which leaves the
+     * cash-conversion check running, as it always did.
      */
     private boolean isLender(String symbol) {
         try {
-            var rows = scoreRepository.findLatestForSymbolsSince(
-                    com.example.trading.holdings.SymbolVariants.candidates(symbol),
-                    java.time.LocalDate.now().minusDays(400));
-            return rows.stream()
-                    .max(java.util.Comparator.comparing(com.example.trading.persistence.MultibaggerScoreEntity::getScreeningDate))
-                    .map(r -> ("NA_FINANCIAL".equals(r.getCapexVerdict())
-                            || com.example.trading.ai.NseDataService.isLenderIndustry(r.getIndustry()))
-                            && !com.example.trading.ai.NseDataService.isFeeFinancialByReturns(
-                                    r.getRoaPercent(), r.getRoePercent()))
-                    .orElse(false);
+            return com.example.trading.ai.NseDataService.isLenderNewest(
+                    scoreRepository.findLatestForSymbolsSince(
+                            com.example.trading.holdings.SymbolVariants.candidates(symbol),
+                            java.time.LocalDate.now().minusDays(
+                                    com.example.trading.fundamentals.LongHorizonRecordService.LENDER_LOOKBACK_DAYS)));
         } catch (Exception e) {
             return false;
         }

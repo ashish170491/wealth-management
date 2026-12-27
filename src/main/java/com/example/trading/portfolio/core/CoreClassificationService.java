@@ -232,11 +232,9 @@ public class CoreClassificationService {
         ForensicScreenService.ForensicResult forensic = null;
         try {
             // Lender exemption on the cash-conversion check (B-144), read from the same
-            // screening row the other gates read.
-            boolean lender = score != null && ("NA_FINANCIAL".equals(score.getCapexVerdict())
-                    || com.example.trading.ai.NseDataService.isLenderIndustry(score.getIndustry()))
-                    && !com.example.trading.ai.NseDataService.isFeeFinancialByReturns(
-                            score.getRoaPercent(), score.getRoePercent());
+            // screening row the other gates read, through the one shared row test (B-179): the
+            // marker already carries the industry test and the fee-business exception.
+            boolean lender = com.example.trading.ai.NseDataService.isLenderRow(score);
             forensic = forensicScreenService.screen(scoreSymbol, false, lender);
         } catch (Exception e) {
             log.debug("Forensic screen unavailable for {}: {}", h.getSymbol(), e.getMessage());

@@ -231,4 +231,22 @@ class AnalystTargetParserTest {
         assertThat(AnalystTargetParser.parse(null).ok()).isFalse();
         assertThat(AnalystTargetParser.parse("   ").ok()).isFalse();
     }
+
+    // ---- B-111: an amount broken by a backslash is refused, never truncated -----------------
+
+    @Test
+    @DisplayName("B-111: 'Rs 13\\800' (verbatim, #1420) yields no target - not Rs 13")
+    void backslashBrokenAmountIsRefused() {
+        assertThat(AnalystTargetParser.findTarget("Buy UltraTech Cement; target of Rs 13\\800: Motilal Oswal")).isNull();
+        assertThat(AnalystTargetParser.findTarget("Buy UltraTech Cement; target of Rs 13/800: Motilal Oswal")).isNull();
+    }
+
+    @Test
+    @DisplayName("B-111: a well-formed amount, and one followed by a slash and a word, still read")
+    void wellFormedAmountsStillRead() {
+        assertThat(AnalystTargetParser.findTarget("Buy UltraTech Cement; target of Rs 13,800: Motilal Oswal"))
+                .isEqualTo(13800.0);
+        assertThat(AnalystTargetParser.findTarget("Buy ACC; target of Rs 2550/share: Motilal Oswal"))
+                .isEqualTo(2550.0);
+    }
 }

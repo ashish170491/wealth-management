@@ -110,4 +110,54 @@ class HeadlineSubjectResolverTest {
         assertThat(HeadlineSubjectResolver.containsTokenSequence("SWITCH GEAR MAKER", "ITC")).isFalse();
         assertThat(HeadlineSubjectResolver.containsTokenSequence("ITC GAINS ON RESULTS", "ITC")).isTrue();
     }
+
+    // ---- B-109: a group company written long-form ------------------------------------------
+
+    @Test
+    @DisplayName("B-109: 'Larsen and Toubro Finance' resolves to L&T Finance, not to Larsen & Toubro")
+    void longFormGroupCompany() {
+        // The exchange lists L&T Finance as "L&T Finance Ltd.", so the long form never matched it
+        // and Larsen & Toubro was the only - and wrong - company found: a Rs 260 target filed
+        // against a Rs 3,380 stock.
+        assertThat(HeadlineSubjectResolver.resolve("Buy Larsen and Toubro Finance; target of Rs 260: Motilal Oswal")
+                .symbol()).isEqualTo("NSE:LTF");
+        assertThat(HeadlineSubjectResolver.resolve(
+                "Neutral Larsen and Toubro Technology Services; target of Rs 3400: Motilal Oswal").symbol())
+                .isEqualTo("NSE:LTTS");
+    }
+
+    @Test
+    @DisplayName("B-109: Larsen & Toubro itself still resolves to LT")
+    void parentStillResolves() {
+        assertThat(HeadlineSubjectResolver.resolve("Buy Larsen and Toubro; target of Rs 4570: LKP Research").symbol())
+                .isEqualTo("NSE:LT");
+    }
+
+    @Test
+    @DisplayName("B-109: a name followed by a word that makes it a group company the index cannot place is refused, not given to the parent")
+    void groupCompanyTheIndexCannotPlaceIsRefused() {
+        // Verbatim, stored as #792 under M&MFIN. Before the fix it resolved to M&M.
+        HeadlineSubjectResolver.Subject s = HeadlineSubjectResolver.resolve(
+                "Buy Mahindra and Mahindra Financial; target of Rs 405: Motilal Oswal");
+        assertThat(s.symbol()).isNotEqualTo("NSE:M&M");
+        assertThat(s.resolved()).isFalse();
+    }
+
+    // ---- B-110: a commodity contract is not the exchange that lists it -----------------------
+
+    @Test
+    @DisplayName("B-110: 'MCX Copper' is a copper contract, not Multi Commodity Exchange's shares")
+    void commodityContractIsNotTheExchange() {
+        assertThat(HeadlineSubjectResolver.resolve(
+                "Motilal Oswal recommends 'buy' on MCX Copper, set target at ₹915").resolved()).isFalse();
+    }
+
+    @Test
+    @DisplayName("B-110: a note on MCX the company still resolves, and Hindustan Copper is matched by name")
+    void exchangeAndCopperCompanyStillResolve() {
+        assertThat(HeadlineSubjectResolver.resolve("Neutral MCX; target of Rs 2790: Motilal Oswal").symbol())
+                .isEqualTo("NSE:MCX");
+        assertThat(HeadlineSubjectResolver.resolve("Buy Hindustan Copper; target of Rs 360: Motilal Oswal").symbol())
+                .isEqualTo("NSE:HINDCOPPER");
+    }
 }

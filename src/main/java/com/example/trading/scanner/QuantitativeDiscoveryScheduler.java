@@ -38,7 +38,8 @@ public class QuantitativeDiscoveryScheduler {
         log.info("Discovery Scheduler: Running daily quantitative scan...");
         try {
             reportService.runAndSendReport();
-            log.info("Discovery Scheduler: Daily scan report sent");
+            // The report service's own line says whether anything was emailed (B-201).
+            log.info("Discovery Scheduler: Daily scan complete");
         } catch (Exception e) {
             log.error("Discovery Scheduler: Daily scan failed: {}", e.getMessage(), e);
         }

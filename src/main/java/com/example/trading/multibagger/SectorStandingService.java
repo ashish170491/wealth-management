@@ -92,7 +92,9 @@ public class SectorStandingService {
      */
     public Snapshot latest() {
         try {
-            List<LocalDate> dates = repository.findScreeningDates();
+            // From the latest COMPLETE run (B-180): a newer date holding one single-stock screen
+            // would otherwise be ranked as a sector cross-section of one.
+            List<LocalDate> dates = ScreeningRuns.datesFromLatestComplete(repository);
             for (LocalDate date : dates.stream().limit(MAX_WALK_BACK).toList()) {
                 long count = repository.countByScreeningDate(date);
                 if (count == 0) continue;
@@ -147,12 +149,10 @@ public class SectorStandingService {
         return new SectorStanding.Row(
                 e.getSymbol(),
                 SectorStanding.peerGroup(SectorMapping.isUnknown(sector) ? null : sector, e.getIndustry()),
-                // A fee-earning financial filed under Financial Services is not a lender (B-136),
-                // read from the row's own returns so it holds before the next screening rewrites
-                // the capex verdict.
-                "NA_FINANCIAL".equals(e.getCapexVerdict())
-                        && !com.example.trading.ai.NseDataService.isFeeFinancialByReturns(
-                                e.getRoaPercent(), e.getRoePercent()),
+                // The one shared row test (B-179). Since B-144 the screening writes the marker
+                // with the fee-business exception (B-136) already applied, so it is not
+                // re-applied here.
+                com.example.trading.ai.NseDataService.isLenderRow(e),
                 e.getRocePercent(),
                 e.getRoaPercent(),
                 e.getRoePercent(),

@@ -59,12 +59,7 @@ public interface SectorReversalRepository extends JpaRepository<SectorReversalEn
            "AND s.scanDate BETWEEN :startDate AND :endDate ORDER BY s.scanDate DESC, s.upsideScore DESC")
     List<SectorReversalEntity> findActionablePicksBetween(LocalDate startDate, LocalDate endDate);
 
-    /**
-     * Delete old sector reversal signals for data cleanup.
-     * @return number of records deleted
-     */
-    @org.springframework.data.jpa.repository.Modifying
-    @org.springframework.transaction.annotation.Transactional
-    @Query("DELETE FROM SectorReversalEntity s WHERE s.createdAt < :cutoffDate")
-    int deleteByCreatedAtBefore(@org.springframework.data.repository.query.Param("cutoffDate") java.time.LocalDateTime cutoffDate);
+    // No bulk delete (B-182). The engine that wrote these rows was removed on 2026-09-03 and the
+    // rows are the evidence for that removal (SPEC 25.1, 39.3); a cleanup arm calling a delete
+    // here emptied the table by 4 Nov 2026.
 }

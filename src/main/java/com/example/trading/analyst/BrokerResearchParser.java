@@ -149,6 +149,41 @@ public final class BrokerResearchParser {
         return (v == null || v <= 0) ? null : v;
     }
 
+    /**
+     * The note's own heading quotes a different target from the one the feed sends (B-111).
+     *
+     * <p>Every note states its target twice, in the {@code target_price} field and in its heading
+     * ("Buy Bharti Airtel; target of Rs 2355: Motilal Oswal"). When the two disagree by more than
+     * 1%, one of them is corrupt and nothing here can say which, so the row is stored as neither.
+     * The same holds when the heading's amount is itself broken ("Rs 13\800"), because then the
+     * feed's 13 cannot be checked and is exactly the figure the break would produce. A heading
+     * with no readable target says nothing either way and does not refuse the row.
+     *
+     * @return the reason to refuse, for the log; null when the heading does not contradict it
+     */
+    static String headingContradiction(String heading, double target) {
+        if (heading == null || heading.isBlank()) return null;
+        if (BROKEN_AMOUNT.matcher(heading).find()) {
+            return "its heading's amount is broken by a slash or backslash, so the feed's figure "
+                    + "of Rs " + plain(target) + " cannot be checked";
+        }
+        Double stated = AnalystTargetParser.findTarget(heading);
+        if (stated == null || target <= 0) return null;
+        if (Math.abs(stated - target) / target <= HEADING_TOLERANCE) return null;
+        return "its heading says Rs " + plain(stated) + " but the feed sends Rs " + plain(target);
+    }
+
+    /** How far the heading's figure may sit from the feed's before one of them is wrong. */
+    static final double HEADING_TOLERANCE = 0.01;
+
+    /** A rupee amount with a slash or backslash straight after a digit: "Rs 13\800". */
+    private static final java.util.regex.Pattern BROKEN_AMOUNT = java.util.regex.Pattern.compile(
+            "(?i)(?:rs\\.?|₹|inr)\\s*[0-9][0-9,]*[\\\\/][0-9]");
+
+    private static String plain(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
+    }
+
     /** The feed's row id, which is numeric but quoted. Null rather than a guess if it is not. */
     static Long id(JsonNode node) {
         Double d = number(node);

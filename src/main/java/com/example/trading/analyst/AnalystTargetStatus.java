@@ -54,5 +54,27 @@ public enum AnalystTargetStatus {
      * Piramal Finance (Gotcha 14). Like UNPRICED it is never counted in a hit rate; unlike UNPRICED
      * it is never retried, and it is counted separately so "not yet" and "never" do not read alike.
      */
-    UNPRICEABLE
+    UNPRICEABLE,
+
+    /**
+     * Final: a second copy of a note already on file under the right company, which the research
+     * feed had also filed under the wrong one (B-207). Emkay's "Buy ICICI Pru AMC" sits correctly
+     * under ICICIAMC and was also filed under ICICI Prudential Life, where it read as a 730%
+     * "upside" on a Rs 460 stock.
+     *
+     * <p>It cannot be moved, because the right company already holds the same call and moving it
+     * would count it twice; it is not UNPRICEABLE, because the ticker trades. So it is closed: kept
+     * on the record as filed (SPEC §25.1), never measured, never in a hit rate, never in a coverage
+     * count or median, and never shown as a target on the company it was wrongly filed under. Set
+     * only by hand, through {@code POST /api/analyst/refile}, and only when the twin is the same
+     * note: the same house, target and date, and the same feed headline or PDF.
+     *
+     * <p>Sixteen characters at most: {@code analyst_targets.status} is {@code varchar(16)}.
+     */
+    DUPLICATE;
+
+    /** Does a row with this status describe a call on the company it is filed under? Only a duplicate does not. */
+    public static boolean counts(String status) {
+        return !DUPLICATE.name().equals(status);
+    }
 }
