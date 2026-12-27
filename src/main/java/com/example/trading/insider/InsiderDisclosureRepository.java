@@ -30,6 +30,10 @@ public interface InsiderDisclosureRepository extends JpaRepository<InsiderDisclo
     @Query("SELECT MAX(d.transactionDate) FROM InsiderDisclosureEntity d WHERE d.source = 'PIT'")
     LocalDate findNewestPitTransactionDate();
 
+    /** When the capture last wrote a row: the discovery page's freshness stamp (B-052). */
+    @Query("SELECT MAX(d.capturedAt) FROM InsiderDisclosureEntity d")
+    java.time.LocalDateTime findLatestCapturedAt();
+
     /** Filing ids already ingested, so a PIT filing's XBRL is downloaded at most once (B-089). */
     @Query("SELECT DISTINCT d.filingAppId FROM InsiderDisclosureEntity d WHERE d.filingAppId IS NOT NULL")
     List<String> findIngestedFilingAppIds();

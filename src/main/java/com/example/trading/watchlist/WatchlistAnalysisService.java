@@ -97,6 +97,10 @@ public class WatchlistAnalysisService {
             entity.setSymbol(symbol);
             entity.setTradingSymbol(extractTradingSymbol(symbol));
             entity.setExchange(extractExchange(symbol));
+            // B-061: risk:reward is no longer computed. The stop and the first target are both two
+            // ATRs from the entry, so it was 1.0 for every stock while reading as a per-stock figure.
+            // Cleared on every run, not only on a buy signal, or a non-buy row keeps a stale 1.0.
+            entity.setRiskRewardRatio(null);
 
             // Fetch current quote
             fetchCurrentQuote(entity);
@@ -453,13 +457,11 @@ public class WatchlistAnalysisService {
             double stopLoss = suggestedEntry - (2 * atr);
             double target1 = suggestedEntry + (2 * atr);
             double target2 = suggestedEntry + (4 * atr);
-            double riskReward = atr > 0 ? (target1 - suggestedEntry) / (suggestedEntry - stopLoss) : 0;
 
             entity.setSuggestedEntry(suggestedEntry);
             entity.setSuggestedStopLoss(stopLoss);
             entity.setSuggestedTarget1(target1);
             entity.setSuggestedTarget2(target2);
-            entity.setRiskRewardRatio(riskReward);
         }
     }
 

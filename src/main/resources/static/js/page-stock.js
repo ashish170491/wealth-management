@@ -41,6 +41,14 @@ import {
 const view = document.getElementById('view');
 const symbol = new URLSearchParams(window.location.search).get('symbol');
 
+/** Why a pick-record row is not a current pick (B-201); the server sends the reason as `note`. */
+const PICK_STATUS_LABEL = {
+  MEASURED_NOT_SHOWN: 'Measured, not shown',
+  SWITCHED_OFF_SINCE: 'Switched off since',
+  ENGINE_REMOVED: 'Engine removed',
+  READING: 'Risk reading',
+};
+
 const DIMENSIONS = [
   { key: 'technicalMomentumScore', label: 'Momentum' },
   { key: 'volumeAccumulationScore', label: 'Volume' },
@@ -712,16 +720,39 @@ function resultHistoryTable(earnings) {
     scoreTrend(trend)), (trend || []).length));
 
   if (recs && recs.length) {
-    nodes.push(withCount(section('Times the app recommended this stock',
-      'Every past recommendation, with the score and price at the time. Useful for checking whether the app has been consistently right or consistently early on this one.',
+    // Not every recorded row is a pick the app stands behind (B-201, Gotcha 165). A deleted
+    // engine's picks, and discovery picks (switched off 2026-12-18, measured since without being
+    // shown), are kept so their accuracy can be measured, and the server marks each one with a
+    // status and a reason. Those rows show the status, and no target: a target on a row the app no
+    // longer shows would read as advice. The heading counts every row in the table, as the table
+    // is the record (Gotcha 98); the Status column says what each row is.
+    nodes.push(withCount(section('This stock in the app’s pick record',
+      'Every time one of the app’s engines scored this stock above its threshold, with the score and price at the time. Rows marked "Measured, not shown" were recorded only so the engine’s accuracy can be checked; you were never shown them as picks. "Switched off since" rows were shown to you when they were made, from an engine that has since been switched off; "Engine removed" rows come from an engine the app has deleted. Useful for checking whether the app has been consistently right or consistently early on this one.',
       table([
         { key: 'issuedDate', label: 'Date', render: (r) => shortDate(r.issuedDate) },
         { key: 'source', label: 'Engine', render: (r) => humanLabel(r.source) },
+        {
+          key: 'status',
+          label: 'Status',
+          value: (r) => (r.status ? 1 : 0),
+          render: (r) => (r.status
+            ? el('span', { title: r.note || '' }, badge(r.status, {
+              type: 'neutral',
+              label: PICK_STATUS_LABEL[r.status] || humanLabel(r.status),
+            }))
+            : badge('SHOWN', { type: 'info', label: 'Shown' })),
+        },
         { key: 'score', label: 'Score', align: 'r', render: (r) => num(r.score) },
         { key: 'grade', label: 'Grade', render: (r) => (r.grade ? badge(r.grade, { type: 'info', label: r.grade }) : unmeasured()) },
         { key: 'verdict', label: 'Verdict', render: (r) => badge(r.verdict) },
         { key: 'issuedPrice', label: 'Price Then', align: 'r', render: (r) => inrExact(r.issuedPrice, true) },
-        { key: 'targetPrice', label: 'Target', align: 'r', render: (r) => (missing(r.targetPrice) ? unmeasured('This engine sets no target') : inrExact(r.targetPrice, true)) },
+        {
+          key: 'targetPrice',
+          label: 'Target',
+          align: 'r',
+          render: (r) => (r.status ? el('span.muted', { title: r.note || '' }, '—')
+            : (missing(r.targetPrice) ? unmeasured('This engine sets no target') : inrExact(r.targetPrice, true))),
+        },
       ], recs, { sortKey: 'issuedDate' })), recs.length));
   }
 

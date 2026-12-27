@@ -115,11 +115,17 @@ public final class AnalystTargetParser {
      * Rs 3,880", "Target Raised to ₹190 by Emkay". So the marker costs nothing real and removes a
      * whole class of nonsense. Headlines that state only a percentage upside ("sees 46% upside")
      * are a known gap recorded in SPEC §49.7, not something to guess a level from.
+     *
+     * <p><b>An amount broken by a backslash or slash is refused, not repaired</b> (B-111). The feed
+     * once wrote "target of Rs 13\800" for Rs 13,800, and reading up to the backslash filed a
+     * target of Rs 13 - a thousandth of the figure, which turns a Buy into a call far below the
+     * price that resolves as a miss. Treating the backslash as a comma would mend that one, and
+     * would also read "Rs 1/2" or a date as a number; a lost target is better than a wrong one.
      */
     private static final Pattern AMOUNT = Pattern.compile(
             "(?i)(?:rs\\.?|₹|inr)\\s*\\b"
                     + "([0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]{1,6}(?:\\.[0-9]{1,2})?)"
-                    + "\\b");
+                    + "\\b(?![\\\\/][0-9])");
 
     /**
      * How far after a target keyword an amount may sit and still belong to it.

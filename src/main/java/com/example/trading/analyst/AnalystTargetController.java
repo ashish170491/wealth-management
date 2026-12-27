@@ -230,7 +230,9 @@ public class AnalystTargetController {
      * because an automatic re-file was measured to move renamed companies' notes to whoever now
      * owns the old name. DB-only, so no market-hours refusal; loopback-only, because this app has
      * no sign-in (B-183). 404 unknown id, 409 when the move would duplicate a call or is a no-op,
-     * 422 when the ticker is not a listing a note can be about.
+     * 422 when the ticker is not a listing a note can be about. When the call already on the right
+     * ticker is the same note (same house, target, date and feed headline or PDF), the wrongly
+     * filed copy is closed as a duplicate instead, with 200 (B-207).
      */
     @PostMapping("/refile")
     public ResponseEntity<?> refile(@RequestParam long id, @RequestParam String symbol, HttpServletRequest request) {
@@ -242,7 +244,8 @@ public class AnalystTargetController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(m);
         }
         AnalystTargetRefileService.Result r = refileService.refile(id, symbol);
-        if (r.outcome() != AnalystTargetRefileService.Outcome.REFILED) {
+        if (r.outcome() != AnalystTargetRefileService.Outcome.REFILED
+                && r.outcome() != AnalystTargetRefileService.Outcome.CLOSED_AS_DUPLICATE) {
             HttpStatus status = switch (r.outcome()) {
                 case NOT_FOUND -> HttpStatus.NOT_FOUND;
                 case NOT_A_LISTING -> HttpStatus.UNPROCESSABLE_ENTITY;

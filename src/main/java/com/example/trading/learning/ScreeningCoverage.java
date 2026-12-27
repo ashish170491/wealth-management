@@ -44,7 +44,8 @@ public final class ScreeningCoverage {
      * Cross-sectional standard deviation below which a numeric signal is treated as
      * collapsed — it is no longer separating the universe, whatever its weight says.
      * Shared with {@code MultibaggerScreenerService.logDimensionVariance}, which raises the
-     * same condition as a live ERROR; this class is its persisted, trendable sibling.
+     * same condition live (ERROR for a weighted dimension, WARN for a zero-weight signal, see
+     * {@link #collapseAlarms}); this class is its persisted, trendable sibling.
      */
     public static final double MIN_HEALTHY_STDDEV = 5.0;
 
@@ -88,7 +89,13 @@ public final class ScreeningCoverage {
     private record Spec(String name,
                         Function<MultibaggerScore, Status> status,
                         Function<MultibaggerScore, Double> value,
-                        boolean scoreScaled) {
+                        boolean scoreScaled,
+                        boolean weighted) {
+        /** Every signal outside the seven weighted dimensions carries no weight in the composite. */
+        Spec(String name, Function<MultibaggerScore, Status> status,
+             Function<MultibaggerScore, Double> value, boolean scoreScaled) {
+            this(name, status, value, scoreScaled, false);
+        }
     }
 
     private ScreeningCoverage() {
@@ -157,6 +164,71 @@ public final class ScreeningCoverage {
     }
 
     // ============================================================
+    // Collapse alarms (B-045)
+    // ============================================================
+
+    /**
+     * How loudly a collapsed spread is reported. ERROR only where the signal carries weight in
+     * the composite: there, a dimension that cannot separate stocks really does distort today's
+     * ranking. A zero-weight shadow signal or lens that collapses leaves the ranking untouched,
+     * so it is a WARN - an ERROR claiming a composite impact that does not exist marks a clean
+     * screening COMPLETED_WITH_ERRORS (Gotcha 152b) and teaches the reader to ignore the alarm.
+     */
+    public enum AlarmLevel { ERROR, WARN }
+
+    /** One collapsed 0-100 signal, with the level and the sentence it should be reported with. */
+    public record CollapseAlarm(String signal, AlarmLevel level, int measured,
+                                double mean, double stdDev, String message) {
+    }
+
+    /** Whether this signal is one of the seven weighted dimensions of the composite. */
+    public static boolean isWeighted(String signal) {
+        return signal != null && WEIGHTED_SIGNALS.contains(signal);
+    }
+
+    /** Whether this signal lives on the engine's 0-100 scale and can therefore collapse. */
+    public static boolean isScoreScaled(String signal) {
+        return signal != null && SCORE_SCALED_SIGNALS.contains(signal);
+    }
+
+    /** The seven weighted dimensions, by the names this class records them under. */
+    public static Set<String> weightedSignals() {
+        return WEIGHTED_SIGNALS;
+    }
+
+    /**
+     * The collapsed signals in a computed vector, each with its level and wording. Only 0-100
+     * signals can collapse ({@code collapsed} is null for ratios and for thin samples), so a
+     * ratio or an unmeasured signal never raises anything here.
+     */
+    public static List<CollapseAlarm> collapseAlarms(List<SignalCoverage> vector) {
+        List<CollapseAlarm> out = new ArrayList<>();
+        if (vector == null) return out;
+        for (SignalCoverage c : vector) {
+            if (!Boolean.TRUE.equals(c.collapsed()) || c.mean() == null || c.stdDev() == null) continue;
+            boolean weighted = isWeighted(c.signal());
+            String sd = String.format("%.2f", c.stdDev());
+            String mean = String.format("%.1f", c.mean());
+            String message = weighted
+                    ? String.format("Multibagger dimension '%s' has collapsed: sd=%s across %d stocks "
+                            + "(mean %s). It carries weight in the composite and is not separating the "
+                            + "universe, so that weight adds no information to today's ranking. This is "
+                            + "the shape of the 2026-04 Institutional-Interest bug - check its upstream "
+                            + "data source before trusting today's ranking.",
+                            c.signal(), sd, c.measured(), mean)
+                    : String.format("Zero-weight signal '%s' has collapsed: sd=%s across %d stocks "
+                            + "(mean %s). It is not separating stocks this run, so any accuracy (IC) or "
+                            + "shadow reading taken on it for this run is uninformative. It carries no "
+                            + "weight in the composite, so today's ranking is unaffected. Check its "
+                            + "upstream data source.",
+                            c.signal(), sd, c.measured(), mean);
+            out.add(new CollapseAlarm(c.signal(), weighted ? AlarmLevel.ERROR : AlarmLevel.WARN,
+                    c.measured(), c.mean(), c.stdDev(), message));
+        }
+        return out;
+    }
+
+    // ============================================================
     // Status helpers
     // ============================================================
 
@@ -209,7 +281,22 @@ public final class ScreeningCoverage {
 
     private static final Set<String> NONE = Set.of();
 
+    /** Marks one of the seven weighted dimensions (SPEC §12.5) in the spec list below. */
+    private static final boolean WEIGHTED = true;
+
     private static final List<Spec> SPECS = buildSpecs();
+
+    /**
+     * Names of the signals that carry weight in the composite, derived from the spec list so
+     * there is exactly one list (B-045: the tripwire's own hand-kept copy had lost Capex).
+     */
+    private static final Set<String> WEIGHTED_SIGNALS = SPECS.stream()
+            .filter(Spec::weighted).map(Spec::name)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
+    private static final Set<String> SCORE_SCALED_SIGNALS = SPECS.stream()
+            .filter(Spec::scoreScaled).map(Spec::name)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private static List<Spec> buildSpecs() {
         List<Spec> s = new ArrayList<>();
@@ -217,15 +304,15 @@ public final class ScreeningCoverage {
         // --- The seven weighted dimensions (SPEC §12.5) -------------------------------
         // The first four are primitives and therefore always "measured"; they are listed so
         // their spread is trended, which is the half of this that catches a collapse.
-        s.add(new Spec("TechnicalMomentum", x -> Status.MEASURED, x -> (double) x.getTechnicalMomentumScore(), true));
-        s.add(new Spec("VolumeAccumulation", x -> Status.MEASURED, x -> (double) x.getVolumeAccumulationScore(), true));
-        s.add(new Spec("RelativeStrength", x -> Status.MEASURED, x -> (double) x.getRelativeStrengthScore(), true));
-        s.add(new Spec("PriceStructure", x -> Status.MEASURED, x -> (double) x.getPriceStructureScore(), true));
-        s.add(new Spec("Valuation", x -> present(x.getValuationScore()), x -> d(x.getValuationScore()), true));
+        s.add(new Spec("TechnicalMomentum", x -> Status.MEASURED, x -> (double) x.getTechnicalMomentumScore(), true, WEIGHTED));
+        s.add(new Spec("VolumeAccumulation", x -> Status.MEASURED, x -> (double) x.getVolumeAccumulationScore(), true, WEIGHTED));
+        s.add(new Spec("RelativeStrength", x -> Status.MEASURED, x -> (double) x.getRelativeStrengthScore(), true, WEIGHTED));
+        s.add(new Spec("PriceStructure", x -> Status.MEASURED, x -> (double) x.getPriceStructureScore(), true, WEIGHTED));
+        s.add(new Spec("Valuation", x -> present(x.getValuationScore()), x -> d(x.getValuationScore()), true, WEIGHTED));
         s.add(new Spec("InstitutionalInterest", x -> present(x.getInstitutionalInterestScore()),
-                x -> d(x.getInstitutionalInterestScore()), true));
+                x -> d(x.getInstitutionalInterestScore()), true, WEIGHTED));
         s.add(new Spec("FinancialQuality", x -> present(x.getFinancialQualityScore()),
-                x -> d(x.getFinancialQualityScore()), true));
+                x -> d(x.getFinancialQualityScore()), true, WEIGHTED));
 
         // --- Shadow-mode signals and lenses ------------------------------------------
         s.add(new Spec("UnderDiscovery", x -> present(x.getUnderDiscoveryScore()),

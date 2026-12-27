@@ -40,6 +40,7 @@ import java.util.Map;
 public class FundamentalsHistoryService {
 
     private final AnnualFundamentalsRepository repository;
+    private final AnnualFundamentalsRevisionRepository revisionRepository;
     private final NseDataService nseDataService;
 
     /** Minimum years before the multi-year detectors will express any opinion (SPEC §32.3). */
@@ -103,7 +104,8 @@ public class FundamentalsHistoryService {
     @Transactional
     public boolean recordFromXbrl(String symbol) {
         String tradingSymbol = symbol.contains(":") ? symbol.substring(symbol.indexOf(':') + 1) : symbol;
-        return recordYear(symbol, nseDataService.fetchAnnualFinancials(tradingSymbol));
+        return recordYear(symbol, nseDataService.fetchAnnualFinancials(tradingSymbol))
+                == WriteOutcome.WRITTEN;
     }
 
     /**
@@ -121,20 +123,15 @@ public class FundamentalsHistoryService {
         String tradingSymbol = symbol.contains(":") ? symbol.substring(symbol.indexOf(':') + 1) : symbol;
         List<AnnualFundamentalsEntity> existing = repository.findHistory(symbol);
         java.util.Set<Integer> have = new java.util.HashSet<>();
-        int cons = 0, standalone = 0;
         for (AnnualFundamentalsEntity r : existing) {
             if (r.getEquity() != null && r.getFiscalYear() != null) have.add(r.getFiscalYear());
-            if (Boolean.TRUE.equals(r.getConsolidated())) cons++;
-            else if (Boolean.FALSE.equals(r.getConsolidated())) standalone++;
         }
-        Boolean majorityConsolidated = (cons + standalone) == 0 ? null : cons >= standalone;
         int written = 0, skipped = 0;
         for (NseDataService.BalanceSheetData bs : nseDataService.fetchIntegratedAnnualYears(tradingSymbol, have)) {
-            if (majorityConsolidated != null && bs.isConsolidated() != majorityConsolidated) {
-                skipped++;
-                continue;
-            }
-            if (recordYear(symbol, bs)) written++;
+            // recordYear applies the majority-basis rule itself (one copy, B-177).
+            WriteOutcome outcome = recordYear(symbol, bs);
+            if (outcome == WriteOutcome.WRITTEN) written++;
+            else if (outcome == WriteOutcome.SKIPPED_BASIS) skipped++;
         }
         return new int[]{written, skipped};
     }
@@ -193,8 +190,14 @@ public class FundamentalsHistoryService {
         }
 
         boolean basis = seriesBasis(archive);
+        // One majority over all the evidence (B-177): the stored years the archive does not
+        // cover, plus the archive years on its own basis. Without this, one or two stored
+        // screening years on the other basis would out-vote a whole archive, and the symbol
+        // would be marked COMPLETE with none of its history written.
+        Boolean seriesRule = combinedBasis(repository.findHistory(symbol), archive, basis);
         int written = 0;
         int mixedBasisSkipped = 0;
+        int storedBasisSkipped = 0;
         for (NseDataService.BalanceSheetData bs : archive) {
             if (bs.isConsolidated() != basis) {
                 // Leave the year out rather than mix bases. A gap in the series is a fact the
@@ -203,7 +206,19 @@ public class FundamentalsHistoryService {
                 mixedBasisSkipped++;
                 continue;
             }
-            if (recordYear(symbol, bs)) written++;
+            WriteOutcome outcome = recordYear(symbol, bs, seriesRule);
+            if (outcome == WriteOutcome.WRITTEN) written++;
+            // Left out to match the basis already stored: seen, not failed, so a re-backfill
+            // still reaches COMPLETE rather than re-queuing the symbol for ever (Gotcha 102).
+            else if (outcome == WriteOutcome.SKIPPED_BASIS) {
+                mixedBasisSkipped++;
+                storedBasisSkipped++;
+            }
+        }
+        if (storedBasisSkipped > 0) {
+            log.info("Annual archive backfill {}: {} archive year(s) not written - the stored series "
+                    + "is {} and outweighs the archive", symbol, storedBasisSkipped,
+                    basis ? "standalone" : "consolidated");
         }
         // Written alongside attempted, and the skips named. A bare success count cannot reveal a
         // partial failure — that is how 210 of 288 screening rows went missing unnoticed (B-026).
@@ -230,16 +245,79 @@ public class FundamentalsHistoryService {
     static boolean seriesBasis(List<NseDataService.BalanceSheetData> archive) {
         long consolidated = archive.stream()
                 .filter(NseDataService.BalanceSheetData::isConsolidated).count();
-        return consolidated * 2 >= archive.size();
+        return majorityBasis(consolidated, archive.size() - consolidated);
+    }
+
+    /**
+     * The basis already stored for a symbol: the majority of rows whose basis is known, with
+     * consolidated winning a tie (the {@link #seriesBasis} rule, one copy). Null when no stored
+     * row states a basis, which is "unknown", never a vote for either side (B-177).
+     */
+    static Boolean storedBasis(List<AnnualFundamentalsEntity> history) {
+        long consolidated = 0, standalone = 0;
+        if (history != null) {
+            for (AnnualFundamentalsEntity r : history) {
+                if (Boolean.TRUE.equals(r.getConsolidated())) consolidated++;
+                else if (Boolean.FALSE.equals(r.getConsolidated())) standalone++;
+            }
+        }
+        return (consolidated + standalone) == 0 ? null : majorityBasis(consolidated, standalone);
+    }
+
+    /**
+     * The basis a backfill writes on: the majority over the stored years the archive does not
+     * cover plus the archive's years on its own basis {@code archiveBasis} (the same one rule).
+     */
+    static boolean combinedBasis(List<AnnualFundamentalsEntity> stored,
+                                 List<NseDataService.BalanceSheetData> archive, boolean archiveBasis) {
+        java.util.Set<Integer> covered = new java.util.HashSet<>();
+        long consolidated = 0, standalone = 0;
+        for (NseDataService.BalanceSheetData bs : archive) {
+            if (bs.isConsolidated() != archiveBasis) continue;
+            Integer fy = fiscalYearOf(bs.getFinancialYear());
+            if (fy == null || !covered.add(fy)) continue;
+            if (archiveBasis) consolidated++;
+            else standalone++;
+        }
+        if (stored != null) {
+            for (AnnualFundamentalsEntity r : stored) {
+                if (r.getFiscalYear() != null && covered.contains(r.getFiscalYear())) continue;
+                if (Boolean.TRUE.equals(r.getConsolidated())) consolidated++;
+                else if (Boolean.FALSE.equals(r.getConsolidated())) standalone++;
+            }
+        }
+        return majorityBasis(consolidated, standalone);
+    }
+
+    /** The one majority rule: consolidated wins a tie. */
+    private static boolean majorityBasis(long consolidated, long standalone) {
+        return consolidated >= standalone;
+    }
+
+    /** What {@link #recordYear} did with one filing. */
+    enum WriteOutcome {
+        WRITTEN,
+        /** Left out because its reporting basis differs from the symbol's stored majority. */
+        SKIPPED_BASIS,
+        NOT_WRITTEN
     }
 
     /** Merge one parsed annual filing into the symbol's row for that financial year. */
-    private boolean recordYear(String symbol, NseDataService.BalanceSheetData bs) {
+    private WriteOutcome recordYear(String symbol, NseDataService.BalanceSheetData bs) {
+        return recordYear(symbol, bs, null);
+    }
+
+    /**
+     * @param basisRule the basis this write must match, decided by the caller over wider
+     *                  evidence (the backfill); null means the symbol's stored majority
+     */
+    private WriteOutcome recordYear(String symbol, NseDataService.BalanceSheetData bs,
+                                    Boolean basisRule) {
         try {
-            if (bs == null) return false;
+            if (bs == null) return WriteOutcome.NOT_WRITTEN;
 
             Integer fy = fiscalYearOf(bs.getFinancialYear());
-            if (fy == null) return false;
+            if (fy == null) return WriteOutcome.NOT_WRITTEN;
 
             // A filing that parsed structurally but yielded no figures must not become a row.
             // An empty row is worse than a missing one: `yearsAvailable` counts it, so the
@@ -249,12 +327,46 @@ public class FundamentalsHistoryService {
             if (!hasAnyFigure(bs)) {
                 log.debug("Annual fundamentals: {} FY{} parsed but carried no figures - not stored",
                         symbol, fy);
-                return false;
+                return WriteOutcome.NOT_WRITTEN;
             }
 
+            List<AnnualFundamentalsEntity> history = repository.findHistory(symbol);
+
+            // Reporting basis (B-177, Gotcha 73). The screening write used to take whichever
+            // basis the latest filing carried, so one year could flip from consolidated to
+            // standalone and be compared with its neighbours as if nothing had changed. A filing
+            // on the other basis is skipped, never converted, and the skip is recorded so a
+            // company that genuinely switched (a first subsidiary) shows up rather than being
+            // dropped silently every run.
+            Boolean majority = basisRule != null ? basisRule : storedBasis(history);
             AnnualFundamentalsEntity row = repository.findBySymbolAndFiscalYear(symbol, fy)
                     .orElseGet(() -> AnnualFundamentalsEntity.builder()
                             .symbol(symbol).fiscalYear(fy).build());
+            if (majority != null && bs.isConsolidated() != majority) {
+                log.info("Annual fundamentals: {} FY{} not written - the filing is {} and this "
+                                + "series is {} (Gotcha 73)", symbol, fy,
+                        bs.isConsolidated() ? "consolidated" : "standalone",
+                        majority ? "consolidated" : "standalone");
+                recordSkippedBasis(symbol, fy, row.getConsolidated(), bs.isConsolidated());
+                return WriteOutcome.SKIPPED_BASIS;
+            }
+
+            // Share count and face value (B-189, B-176): checked on their own and against the
+            // stored years either side. A refused figure is passed on as null, so the non-null
+            // merge below leaves whatever the row already holds - it stops new bad rows and does
+            // not repair stored ones.
+            AnnualShareCountCheck.Result shares = AnnualShareCountCheck.check(
+                    AnnualShareCountCheck.Path.XBRL, bs.getSharesOutstandingCr(), bs.getFaceValue(),
+                    AnnualShareCountCheck.neighbour(history, fy, false),
+                    AnnualShareCountCheck.neighbour(history, fy, true));
+            if (shares.refusedAny()) {
+                log.warn("Annual fundamentals: {} FY{} share figures refused (filed: count {} crore, "
+                                + "face value {}): {}", symbol, fy, bs.getSharesOutstandingCr(),
+                        bs.getFaceValue(), String.join("; ", shares.refusals()));
+            }
+
+            Map<String, Double> before = figures(row);
+            Boolean basisBefore = row.getConsolidated();
 
             // Non-null merge (B-046). These were unconditional setters, so a field the
             // filing does not tag — NSE's coverage varies by company and by taxonomy —
@@ -279,7 +391,7 @@ public class FundamentalsHistoryService {
             // Receivables and share count: the two inputs the forensic screen could never
             // measure for an XBRL-sourced year, because nothing wrote them (B-046).
             setIfPresent(bs.getTradeReceivables(), row::setReceivables);
-            setIfPresent(bs.getSharesOutstandingCr(), row::setShareCount);
+            setIfPresent(shares.shareCount(), row::setShareCount);
             // Operating profit is not tagged directly; PBT + finance costs is the closest
             // honest reconstruction, and only when both are present.
             if (bs.getProfitBeforeTax() != null && bs.getFinanceCosts() != null) {
@@ -291,14 +403,96 @@ public class FundamentalsHistoryService {
             // added afterwards could only be filled by re-fetching every filing.
             setIfPresent(bs.getProfitBeforeTax(), row::setProfitBeforeTax);
             setIfPresent(bs.getDividendsPaid(), row::setDividendsPaid);
-            setIfPresent(bs.getFaceValue(), row::setFaceValue);
+            setIfPresent(shares.faceValue(), row::setFaceValue);
             applyAvailability(row, bs, fy);
             repository.save(row);
-            return true;
+            recordRevisions(symbol, fy, before, figures(row), basisBefore, row.getConsolidated());
+            return WriteOutcome.WRITTEN;
         } catch (Exception e) {
             log.debug("Annual fundamentals record failed for {}: {}", symbol, e.getMessage());
-            return false;
+            return WriteOutcome.NOT_WRITTEN;
         }
+    }
+
+    // ---------------------------------------------------------------- revision record (B-177)
+
+    /** The figures a revision row can describe, keyed by entity property name. */
+    private static Map<String, Double> figures(AnnualFundamentalsEntity r) {
+        Map<String, Double> m = new LinkedHashMap<>();
+        m.put("sales", r.getSales());
+        m.put("operatingProfit", r.getOperatingProfit());
+        m.put("netProfit", r.getNetProfit());
+        m.put("interestCost", r.getInterestCost());
+        m.put("depreciation", r.getDepreciation());
+        m.put("borrowings", r.getBorrowings());
+        m.put("equity", r.getEquity());
+        m.put("totalAssets", r.getTotalAssets());
+        m.put("receivables", r.getReceivables());
+        m.put("capitalWorkInProgress", r.getCapitalWorkInProgress());
+        m.put("netBlock", r.getNetBlock());
+        m.put("operatingCashFlow", r.getOperatingCashFlow());
+        m.put("shareCount", r.getShareCount());
+        m.put("dividendsPaid", r.getDividendsPaid());
+        m.put("profitBeforeTax", r.getProfitBeforeTax());
+        m.put("faceValue", r.getFaceValue());
+        return m;
+    }
+
+    /**
+     * One revision row per stored figure the write changed, plus one for a changed basis. A
+     * figure appearing where there was none is a fill, not a revision, and is not recorded.
+     * Saved row by row, each in its own guard, so one failure loses one row (Gotcha 129).
+     */
+    private void recordRevisions(String symbol, int fy, Map<String, Double> before,
+                                 Map<String, Double> after, Boolean basisBefore, Boolean basisAfter) {
+        for (Map.Entry<String, Double> e : before.entrySet()) {
+            Double old = e.getValue();
+            Double now = after.get(e.getKey());
+            if (old == null || now == null || sameFigure(old, now)) continue;
+            saveRevision(AnnualFundamentalsRevisionEntity.builder()
+                    .symbol(symbol).fiscalYear(fy).field(e.getKey())
+                    .oldValue(old).newValue(now)
+                    .oldConsolidated(basisBefore).newConsolidated(basisAfter)
+                    .source("XBRL").build());
+        }
+        if (basisBefore != null && basisAfter != null && !basisBefore.equals(basisAfter)) {
+            saveRevision(AnnualFundamentalsRevisionEntity.builder()
+                    .symbol(symbol).fiscalYear(fy).field("consolidated")
+                    .oldConsolidated(basisBefore).newConsolidated(basisAfter)
+                    .source("XBRL").build());
+        }
+    }
+
+    /** A skipped filing is recorded once per symbol, year and basis, not once per run. */
+    private void recordSkippedBasis(String symbol, int fy, Boolean rowBasis, boolean filingBasis) {
+        try {
+            if (revisionRepository.existsBySymbolAndFiscalYearAndFieldAndNewConsolidated(symbol, fy,
+                    AnnualFundamentalsRevisionEntity.SKIPPED_FILING_BASIS, filingBasis)) {
+                return;
+            }
+        } catch (Exception e) {
+            log.warn("Annual fundamentals revision lookup failed for {} FY{}: {}", symbol, fy,
+                    e.getMessage());
+            return;
+        }
+        saveRevision(AnnualFundamentalsRevisionEntity.builder()
+                .symbol(symbol).fiscalYear(fy)
+                .field(AnnualFundamentalsRevisionEntity.SKIPPED_FILING_BASIS)
+                .oldConsolidated(rowBasis).newConsolidated(filingBasis)
+                .source("XBRL").build());
+    }
+
+    private void saveRevision(AnnualFundamentalsRevisionEntity rev) {
+        try {
+            revisionRepository.save(rev);
+        } catch (Exception e) {
+            log.warn("Annual fundamentals revision not recorded for {} FY{} {}: {}",
+                    rev.getSymbol(), rev.getFiscalYear(), rev.getField(), e.getMessage());
+        }
+    }
+
+    private static boolean sameFigure(double a, double b) {
+        return Math.abs(a - b) <= 1e-9 * Math.max(1.0, Math.max(Math.abs(a), Math.abs(b)));
     }
 
     /**
@@ -311,16 +505,24 @@ public class FundamentalsHistoryService {
      * company has 100,000 crore shares (that would be 10^12 shares), so anything above it
      * is an absolute count. Same auto-detection pattern as the FII/DII lakhs-vs-crores
      * conversion.
+     *
+     * <p>After normalising, the same self-checks as the filing path apply (B-189): a count that
+     * is still too small for a listed company is not stored. The import carries no face value
+     * and its years are not checked against each other here.
      */
     private static java.util.function.BiConsumer<AnnualFundamentalsEntity, Double> shareCountSetter() {
         return (row, v) -> {
             if (v == null) return;
-            row.setShareCount(v > ABSOLUTE_SHARE_COUNT_THRESHOLD ? v / 1_00_00_000.0 : v);
+            Double crore = AnnualShareCountCheck.normaliseImported(v);
+            AnnualShareCountCheck.Result r = AnnualShareCountCheck.check(
+                    AnnualShareCountCheck.Path.IMPORT, crore, null, null, null);
+            if (r.refusedAny()) {
+                log.warn("Fundamentals import {} FY{}: share count {} not stored: {}",
+                        row.getSymbol(), row.getFiscalYear(), v, String.join("; ", r.refusals()));
+            }
+            if (r.shareCount() != null) row.setShareCount(r.shareCount());
         };
     }
-
-    /** Above this, a share count is an absolute number of shares rather than crore. */
-    static final double ABSOLUTE_SHARE_COUNT_THRESHOLD = 1_00_000;
 
     /** True when the parsed filing carries at least one figure worth storing. */
     private static boolean hasAnyFigure(NseDataService.BalanceSheetData bs) {
@@ -346,7 +548,7 @@ public class FundamentalsHistoryService {
      * result in the flattering direction. A lens that "knew" the result before the market did
      * will always look prescient.
      */
-    static final int ESTIMATED_FILING_LAG_MONTHS = 5;
+    public static final int ESTIMATED_FILING_LAG_MONTHS = 5;
 
     /**
      * Record when this year's figures became public, and whether that date is filed or assumed.

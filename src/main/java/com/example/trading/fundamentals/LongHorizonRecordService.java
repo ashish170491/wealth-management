@@ -1,5 +1,6 @@
 package com.example.trading.fundamentals;
 
+import com.example.trading.ai.NseDataService;
 import com.example.trading.holdings.SymbolVariants;
 import com.example.trading.persistence.MultibaggerScoreEntity;
 import com.example.trading.persistence.MultibaggerScoreRepository;
@@ -9,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -76,28 +78,28 @@ public class LongHorizonRecordService {
     /**
      * Is this a bank or lender?
      *
-     * <p>Read from {@code capexVerdict = NA_FINANCIAL} on the latest screening row, which is the
-     * marker that actually fires. {@code capitalEfficiencyVerdict} looks like the natural field
-     * and is not: it puts NA_FINANCIAL on unpersisted sub-verdicts and grades a bank SOLID on
-     * return on equity, so a not-applicable branch built on it fires zero times and every bank
-     * reads as a gap instead (Gotcha 88). Verified against that finding rather than inferred from
-     * the field name.
+     * <p>{@code capexVerdict = NA_FINANCIAL} on the <b>newest</b> screening row under any
+     * spelling, through the one shared test {@link NseDataService#isLenderNewest} (B-179).
+     * {@code capitalEfficiencyVerdict} looks like the natural field and is not: it puts
+     * NA_FINANCIAL on unpersisted sub-verdicts and grades a bank SOLID on return on equity, so a
+     * not-applicable branch built on it fires zero times (Gotcha 88). And it must be the newest
+     * row, not any row ever: this used to return true if any historical row carried the marker,
+     * so the seven fee financials B-144 stopped marking (CAMS, CDSL, KFINTECH and others) were
+     * judged as lenders for ever.
      *
      * <p>Defaults to false when nothing has been screened: treating an unknown business as a
      * lender would suppress the leverage check, which is the one that most needs to run on a
      * company nobody has looked at.
      */
     private boolean isLender(String symbol, String resolved) {
-        for (String candidate : SymbolVariants.candidates(resolved != null ? resolved : symbol)) {
-            List<MultibaggerScoreEntity> rows = scoreRepository.findHistoryBySymbol(candidate);
-            if (rows.isEmpty()) continue;
-            for (MultibaggerScoreEntity row : rows) {
-                if ("NA_FINANCIAL".equals(row.getCapexVerdict())) return true;
-            }
-            return false;
-        }
-        return false;
+        List<MultibaggerScoreEntity> rows = scoreRepository.findLatestForSymbolsSince(
+                SymbolVariants.candidates(resolved != null ? resolved : symbol),
+                LocalDate.now().minusDays(LENDER_LOOKBACK_DAYS));
+        return NseDataService.isLenderNewest(rows);
     }
+
+    /** The window the forensic endpoint's lender read uses too, so the two cannot differ. */
+    public static final int LENDER_LOOKBACK_DAYS = 400;
 
     private static String coverageNote(int years) {
         if (years == 0) {

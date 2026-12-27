@@ -372,24 +372,125 @@ public class UniverseExpansionService {
         return retired;
     }
 
+    /**
+     * Re-score every promoted row the run that just finished did not score (B-055).
+     *
+     * <p>In observation mode promoted symbols are not in the screening universe, so nothing
+     * else ever re-scores them: their {@code lastCompositeScore} stayed the number they were
+     * promoted at, months old, and both the cap and the eight-weak-runs retirement rule
+     * worked on that. This evaluates them - {@code evaluateSingleStock}, never
+     * {@code screenSingleStock}, because a promoted symbol in observation mode must not reach
+     * {@code multibagger_scores} or the recommendation ledger (B-035). The only write is
+     * {@code dynamic_universe.lastCompositeScore} and {@code lastScreenedDate}.
+     *
+     * <p>Oldest scores go first, so a run cut short by the deadline still moves the stalest
+     * rows forward. A failed evaluation leaves the old score and date untouched and is not
+     * reported as a score. Called from inside {@code weeklyFullScreening()}; it adds no
+     * scheduler of its own (Gotcha 28).
+     *
+     * @param scoredThisRun symbols the screening run already scored
+     * @param deadline      no new evaluation starts after this instant
+     * @return the composites obtained, to merge into the retirement input
+     */
+    public Map<String, Integer> rescorePromotedMissingFrom(Set<String> scoredThisRun, java.time.Instant deadline) {
+        Set<String> skip = scoredThisRun == null ? Set.of() : scoredThisRun;
+        List<DynamicUniverseEntity> due = new ArrayList<>(repository.findPromoted().stream()
+                .filter(e -> e.getSymbol() != null && !skip.contains(e.getSymbol()))
+                .toList());
+        due.sort(Comparator.comparing(DynamicUniverseEntity::getLastScreenedDate,
+                Comparator.nullsFirst(Comparator.naturalOrder())));
+
+        Map<String, Integer> out = new LinkedHashMap<>();
+        int failed = 0;
+        int notReached = 0;
+        for (DynamicUniverseEntity e : due) {
+            if (deadline != null && !java.time.Instant.now().isBefore(deadline)) {
+                notReached = due.size() - out.size() - failed;
+                break;
+            }
+            try {
+                MultibaggerScore score = screenerService.evaluateSingleStock(e.getSymbol());
+                if (score == null || score.getCompositeScore() <= 0) {
+                    failed++;
+                    continue;
+                }
+                e.setLastCompositeScore(score.getCompositeScore());
+                e.setLastScreenedDate(LocalDate.now());
+                repository.save(e);
+                out.put(e.getSymbol(), score.getCompositeScore());
+            } catch (Exception ex) {
+                failed++;
+                log.warn("Universe expansion: re-scoring promoted {} failed: {}", e.getSymbol(), ex.getMessage());
+            }
+        }
+        if (!due.isEmpty()) {
+            log.info("Universe expansion: re-scored {} of {} promoted symbol(s) missing from the run - "
+                            + "{} failed, {} not reached before the deadline (their old scores stay unranked "
+                            + "once older than {} days)",
+                    out.size(), due.size(), failed, notReached, config.getCapRankMaxAgeDays());
+        }
+        enforceCap();
+        return out;
+    }
+
     /** Keep the promoted set within its cap, dropping the weakest first. */
     private void enforceCap() {
+        enforceCap(LocalDate.now());
+    }
+
+    /**
+     * Keep the promoted set within its cap, dropping the weakest first - but only on scores
+     * that can be compared (B-055).
+     *
+     * <p>A row is ranked only when it has a composite taken within
+     * {@link UniverseConfig#getCapRankMaxAgeDays()} days. While any promoted row is unranked
+     * (no score, or a stale one) the weakest is not known: evicting on what is left would
+     * let a four-month-old 98 keep its slot over a 70 scored today, and evicting the stale row
+     * would drop it on a number that says nothing about the stock now. So the cap waits, says
+     * so at WARN with the counts, and is enforced after the next Saturday re-score. A null
+     * score is never read as 0.
+     *
+     * @return how many rows were retired
+     */
+    int enforceCap(LocalDate today) {
         List<DynamicUniverseEntity> promoted = repository.findPromoted();
         int excess = promoted.size() - config.getMaxActiveSymbols();
-        if (excess <= 0) return;
+        if (excess <= 0) return 0;
 
-        promoted.sort(Comparator.comparing(
-                e -> e.getLastCompositeScore() == null ? 0 : e.getLastCompositeScore()));
+        LocalDate oldestRankable = today.minusDays(config.getCapRankMaxAgeDays());
+        List<DynamicUniverseEntity> ranked = new ArrayList<>();
+        int nullScore = 0;
+        int stale = 0;
+        for (DynamicUniverseEntity e : promoted) {
+            if (e.getLastCompositeScore() == null) {
+                nullScore++;
+            } else if (e.getLastScreenedDate() == null || e.getLastScreenedDate().isBefore(oldestRankable)) {
+                stale++;
+            } else {
+                ranked.add(e);
+            }
+        }
+        if (nullScore + stale > 0) {
+            log.warn("Universe expansion: cap of {} exceeded by {}, but {} promoted row(s) cannot be ranked "
+                            + "({} with no score, {} scored more than {} days ago). Leaving the excess in place "
+                            + "until they are re-scored rather than evicting on an old or missing number.",
+                    config.getMaxActiveSymbols(), excess, nullScore + stale, nullScore, stale,
+                    config.getCapRankMaxAgeDays());
+            return 0;
+        }
+
+        ranked.sort(Comparator.comparing(DynamicUniverseEntity::getLastCompositeScore));
         for (int i = 0; i < excess; i++) {
-            DynamicUniverseEntity e = promoted.get(i);
+            DynamicUniverseEntity e = ranked.get(i);
             e.setStatus(STATUS_RETIRED);
             e.setActive(false);
-            e.setRetiredDate(LocalDate.now());
+            e.setRetiredDate(today);
             e.setNote("Retired to stay within the " + config.getMaxActiveSymbols() + "-symbol cap");
             repository.save(e);
         }
-        log.info("Universe expansion: cap of {} exceeded — retired {} lowest-scoring symbol(s)",
+        log.info("Universe expansion: cap of {} exceeded - retired {} lowest-scoring symbol(s)",
                 config.getMaxActiveSymbols(), excess);
+        return excess;
     }
 
     // ================================================================

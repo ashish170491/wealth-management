@@ -295,7 +295,7 @@ public class WatchlistReportService {
         html.append("<div class=\"section\">");
         html.append("<div class=\"section-title\">🎯 Entry Levels (Buy Signals Only)</div>");
         html.append("<table class=\"levels-table\">");
-        html.append("<tr><th>Symbol</th><th>Entry</th><th>Stop Loss</th><th>Target 1</th><th>Target 2</th><th>R:R</th><th>Support</th><th>Resistance</th></tr>");
+        html.append("<tr><th>Symbol</th><th>Entry</th><th>Stop Loss</th><th>Target 1</th><th>Target 2</th><th>Support</th><th>Resistance</th></tr>");
 
         for (WatchlistEntity stock : buySignals) {
             html.append("<tr>");
@@ -304,7 +304,6 @@ public class WatchlistReportService {
             html.append("<td class=\"price-level negative\">₹").append(format(stock.getSuggestedStopLoss())).append("</td>");
             html.append("<td class=\"price-level positive\">₹").append(format(stock.getSuggestedTarget1())).append("</td>");
             html.append("<td class=\"price-level positive\">₹").append(format(stock.getSuggestedTarget2())).append("</td>");
-            html.append("<td>").append(stock.getRiskRewardRatio() != null ? String.format("%.1f:1", stock.getRiskRewardRatio()) : "-").append("</td>");
             html.append("<td class=\"price-level\">").append(stock.getNearestSupport() != null ? "₹" + format(stock.getNearestSupport()) : "-").append("</td>");
             html.append("<td class=\"price-level\">").append(stock.getNearestResistance() != null ? "₹" + format(stock.getNearestResistance()) : "-").append("</td>");
             html.append("</tr>");

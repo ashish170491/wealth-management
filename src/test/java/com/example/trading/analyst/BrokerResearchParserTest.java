@@ -228,4 +228,32 @@ class BrokerResearchParserTest {
         assertThat(BrokerResearchCaptureService.canonicalHouse("ICICI Securities Ltd"))
                 .isEqualTo("ICICI Securities");
     }
+
+    // ---- B-111: the heading is checked against the target field ----------------------------
+
+    @Test
+    @DisplayName("B-111: #6300's heading says Rs 17,000 and the feed sent 17 - one is corrupt, so neither is stored")
+    void headingDisagreesWithFeed() {
+        assertThat(BrokerResearchParser.headingContradiction(
+                "Neutral P&amp;G Hygiene and Healthcare; target of Rs 17,000: Motilal Oswal", 17.0))
+                .contains("17000").contains("17");
+    }
+
+    @Test
+    @DisplayName("B-111: #1420's broken heading 'Rs 13\\800' cannot vouch for the feed's 13, so the row is refused")
+    void brokenHeadingCannotVouch() {
+        assertThat(BrokerResearchParser.headingContradiction(
+                "Buy UltraTech Cement; target of Rs 13\\800: Motilal Oswal", 13.0)).contains("cannot be checked");
+    }
+
+    @Test
+    @DisplayName("B-111: an agreeing heading, a heading within 1%, and a heading with no amount all pass")
+    void agreeingOrSilentHeadingPasses() {
+        assertThat(BrokerResearchParser.headingContradiction(
+                "Buy Indraprastha Gas; target of Rs 195: Motilal Oswal", 195.0)).isNull();
+        assertThat(BrokerResearchParser.headingContradiction(
+                "Buy Havells India; target of Rs 2,146: Anand Rathi", 2140.0)).isNull();
+        assertThat(BrokerResearchParser.headingContradiction("Buy Hikal: Anand Rathi", 390.0)).isNull();
+        assertThat(BrokerResearchParser.headingContradiction(null, 390.0)).isNull();
+    }
 }

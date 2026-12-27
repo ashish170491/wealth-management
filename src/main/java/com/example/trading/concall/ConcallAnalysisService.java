@@ -42,6 +42,8 @@ public class ConcallAnalysisService {
     private final NseDataService nseDataService;
     private final AiService aiService;
     private final GuidanceItemRepository guidanceRepository;
+    /** B-051: saves in its own short transaction, after the slow analysis has finished. */
+    private final GuidanceLedgerWriter ledgerWriter;
 
     /** Resolved promises required before a credibility ratio may be quoted at all. */
     public static final int MIN_RESOLVED_FOR_CREDIBILITY = 4;
@@ -92,7 +94,7 @@ public class ConcallAnalysisService {
     @Builder
     public static class ConcallResult {
         private String symbol;
-        /** SUCCESS / NO_TRANSCRIPT / NOT_READABLE / AI_UNAVAILABLE */
+        /** SUCCESS / NO_TRANSCRIPT / NOT_READABLE / AI_UNAVAILABLE / NOT_RECORDED */
         private String status;
         private String reason;
         private String transcriptSubject;
@@ -217,27 +219,59 @@ public class ConcallAnalysisService {
     /**
      * Analyse the latest call and record each concrete guidance line in the ledger.
      *
-     * @param quarter label to file the promises under, e.g. {@code Q1FY26}
+     * <p>B-051: not {@code @Transactional}. The analysis (a PDF download and an AI call) runs with no
+     * database connection held, and only the save runs in a transaction, on {@link GuidanceLedgerWriter}.
+     * Promises are dated from the transcript's own filing date, not from the day this ran.
+     *
+     * @param quarter label to file the promises under, e.g. {@code Q1FY26}; when null it is derived
+     *                from the transcript date (the last quarter that ended before the call)
      */
-    @Transactional
     public ConcallResult analyzeAndRecord(String symbol, String quarter) {
         ConcallResult result = analyzeLatest(symbol);
         if (!"SUCCESS".equals(result.getStatus())) return result;
 
-        for (String line : result.getGuidanceLines()) {
+        LocalDate filed = parseFilingDate(result.getTranscriptDate());
+        String label = quarter != null && !quarter.isBlank() ? quarter.trim() : quarterLabelFor(filed);
+        if (label == null) {
+            result.setStatus("NOT_RECORDED");
+            result.setReason("The transcript was summarised, but its filing date could not be read, so there is "
+                    + "no quarter to file the promises under. Pass the quarter (for example Q1FY27) to record them.");
+            return result;
+        }
+        List<GuidanceItemEntity> items = guidanceItems(symbol, label, result.getGuidanceLines(),
+                filed, result.getTranscriptUrl(), LocalDate.now());
+        ledgerWriter.recordNew(items);
+        return result;
+    }
+
+    /**
+     * The ledger rows one transcript produces. Pure, so the rules are testable.
+     *
+     * <p>The metric is normalised before it is used as the dedup key ({@link #normaliseMetric}), so
+     * "Revenue Growth (FY26)" and "revenue growth" are one promise, and duplicates within one
+     * transcript collapse to the first.
+     *
+     * @param filed the transcript's filing date, or null when it could not be read; the due date is
+     *              then counted from {@code today}, the later of the two, so nothing is judged early
+     */
+    static List<GuidanceItemEntity> guidanceItems(String symbol, String quarter, List<String> lines,
+                                                  LocalDate filed, String sourceUrl, LocalDate today) {
+        List<GuidanceItemEntity> out = new ArrayList<>();
+        if (lines == null) return out;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String line : lines) {
             // "METRIC | WHAT THEY SAID | TIMEFRAME"
             String[] parts = line.split("\\|");
             if (parts.length < 2) continue;
-            String metric = parts[0].trim();
+            String metric = normaliseMetric(parts[0]);
             String guided = parts[1].trim();
             if (metric.isEmpty() || guided.isEmpty()) continue;
             if (metric.length() > 64) metric = metric.substring(0, 64);
-
             // Same promise re-extracted from the same quarter must not create a second row,
             // or one statement counts several times against the credibility ratio.
-            if (guidanceRepository.findBySymbolAndQuarterAndMetric(symbol, quarter, metric).isPresent()) continue;
+            if (!seen.add(metric)) continue;
 
-            guidanceRepository.save(GuidanceItemEntity.builder()
+            out.add(GuidanceItemEntity.builder()
                     .symbol(symbol)
                     .quarter(quarter)
                     .metric(metric)
@@ -247,12 +281,56 @@ public class ConcallAnalysisService {
                     // A guidance statement is judged when the period it covers has reported.
                     // A year is the honest default: most guidance here is annual, and marking
                     // something missed before it is due would manufacture a bad record.
-                    .dueDate(LocalDate.now().plusYears(1))
-                    .sourceDate(LocalDate.now())
-                    .sourceUrl(truncate(result.getTranscriptUrl(), 512))
+                    .dueDate((filed != null ? filed : today).plusYears(1))
+                    // When it was said, never when this ran. Unknown stays unknown (null), not today.
+                    .sourceDate(filed)
+                    .sourceUrl(truncate(sourceUrl, 512))
                     .build());
         }
-        return result;
+        return out;
+    }
+
+    /**
+     * The dedup key for a guidance metric (B-051): lower case, punctuation to spaces, a fiscal-year
+     * or quarter tag ("FY26", "Q3", "Q3FY26") dropped, spaces collapsed. Without this the model's
+     * different spellings of one promise file as different promises and nothing can join them.
+     */
+    static String normaliseMetric(String raw) {
+        if (raw == null) return "";
+        String s = raw.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ");
+        s = s.replaceAll("\\b(?:q[1-4]\\s*)?fy\\s*\\d{2}(?:\\d{2})?\\b", " ");
+        s = s.replaceAll("\\bq[1-4]\\b", " ");
+        return s.replaceAll("\\s+", " ").trim();
+    }
+
+    private static final java.time.format.DateTimeFormatter NSE_DATE = new java.time.format.DateTimeFormatterBuilder()
+            .parseCaseInsensitive().appendPattern("dd-MMM-yyyy").toFormatter(Locale.ENGLISH);
+
+    /** An NSE announcement date ("26-Aug-2026 18:30:00", or ISO), or null when unreadable — never today. */
+    static LocalDate parseFilingDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String first = raw.trim().split("\\s+")[0];
+        try {
+            return LocalDate.parse(first, NSE_DATE);
+        } catch (Exception ignored) {
+            // try ISO next
+        }
+        try {
+            return LocalDate.parse(first.length() >= 10 ? first.substring(0, 10) : first);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * The quarter a call reports on: the last quarter that ended before the month of the filing,
+     * labelled like {@code Q1FY27}. Null when the date is unknown.
+     */
+    static String quarterLabelFor(LocalDate filed) {
+        if (filed == null) return null;
+        LocalDate end = filed.withDayOfMonth(1).minusDays(1);
+        while (end.getMonthValue() % 3 != 0) end = end.withDayOfMonth(1).minusDays(1);
+        return com.example.trading.earnings.FiscalQuarter.label(end).replace(" ", "");
     }
 
     // ------------------------------------------------------------------ credibility

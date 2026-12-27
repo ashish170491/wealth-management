@@ -58,6 +58,22 @@ public class UniverseConfig {
      */
     private int retirementCooloffMonths = 6;
 
+    /**
+     * The 100-symbol cap ranks only promoted rows whose composite is at most this many days
+     * old (B-055). Eight is one weekly Saturday re-score plus a day of slack; an older or
+     * missing score is never ranked, so the cap waits rather than evicting on it.
+     */
+    private int capRankMaxAgeDays = 8;
+
+    /**
+     * Minutes from the start of the Saturday screening run after which no new promoted-row
+     * re-score starts (B-055). The screening itself takes ~29 minutes and the coarse scan
+     * ~22 more after the re-score, so 60 ends the re-score by about 09:00 and the whole job
+     * by about 09:25, well inside the 10:30 Saturday window. Rows not reached keep their old
+     * score, which the cap will not rank once it is stale.
+     */
+    private int rescoreDeadlineMinutes = 60;
+
     /** A listing is "recent" for this many months — the IPO tracker's window. */
     private int recentIpoMonths = 36;
 }

@@ -420,7 +420,9 @@ public class MultibaggerScreenerService {
         refreshNseListings();
         List<String> universe = resolveUniverse();
 
-        LocalDate date = scoreRepository.findScreeningDates().stream().findFirst().orElse(null);
+        // Join the latest COMPLETE run (B-180): a newer date holding one single-stock screen's row
+        // would make every universe symbol look unscored and rank the new rows against one stock.
+        LocalDate date = ScreeningRuns.latestCompleteDate(scoreRepository).orElse(null);
         if (date == null) {
             return new UnscoredBackfillResult(null, universe.size(), 0, 0, List.of(), List.of(),
                     List.of(), List.of(),
@@ -568,12 +570,21 @@ public class MultibaggerScreenerService {
      * promoting the best of a bad universe. Neither alone is sufficient — relative-only
      * always yields "candidates" even in a crash, absolute-only is what produced a 69%
      * pass rate.
+     *
+     * <p>Public because every surface that says "candidates" must count this rule and not half of
+     * it (B-170): counting the absolute floor alone reported about twice the real number.
      */
-    boolean isCandidate(MultibaggerScore score) {
+    public boolean isCandidate(MultibaggerScore score) {
         if (score == null) return false;
         Double pct = score.getPercentileRank();
         boolean inTopSlice = pct == null || pct >= (100.0 - config.getCandidateTopPercentile());
         return inTopSlice && score.getCompositeScore() >= config.getMinScoreForCandidate();
+    }
+
+    /** How many of these scores are candidates by {@link #isCandidate} - the one count (B-170). */
+    public long countCandidates(List<MultibaggerScore> scores) {
+        if (scores == null) return 0;
+        return scores.stream().filter(this::isCandidate).count();
     }
 
     /**
@@ -2626,8 +2637,9 @@ public class MultibaggerScreenerService {
             com.example.trading.learning.ScreeningCoverage.MIN_HEALTHY_STDDEV;
 
     /**
-     * Log the cross-sectional spread of every scoring dimension, and raise an ERROR for any
-     * that has collapsed.
+     * Log the cross-sectional spread of every 0-100 scoring signal, and raise an alarm for any
+     * that has collapsed: an ERROR for one of the seven weighted dimensions, a WARN for a
+     * zero-weight shadow signal or lens (B-045).
      *
      * <p>This exists because of a specific, expensive failure: the Institutional Interest
      * dimension scored <b>every stock exactly 40</b> for over three months. Nothing broke,
@@ -2635,47 +2647,48 @@ public class MultibaggerScreenerService {
      * per-dimension IC run happened to surface the zero variance. A dimension that cannot
      * separate the universe is not contributing information, whatever its weight says.
      *
-     * <p>Reported as ERROR rather than a metric to eyeball: the previous version of this
-     * check was "someone will notice", and nobody did.
+     * <p>Reported in the log rather than as a metric to eyeball: the previous version of this
+     * check was "someone will notice", and nobody did. The level follows the weight because an
+     * ERROR marks the whole screening run COMPLETED_WITH_ERRORS (Gotcha 152b): claiming a
+     * composite impact for a signal that carries no weight is a false alarm on the loudest
+     * channel, which is how a real one gets ignored.
+     *
+     * <p>The signal list is {@link com.example.trading.learning.ScreeningCoverage}'s, so there is
+     * one list - this method's own hand-kept copy had lost Capex. It runs on the in-memory scores
+     * before the coverage vector is persisted, so it still fires on a run whose coverage write
+     * fails.
      */
     void logDimensionVariance(List<MultibaggerScore> scores) {
         if (scores == null || scores.size() < 10) return;   // too few to judge spread
 
-        record Dim(String name, java.util.function.Function<MultibaggerScore, Integer> get) {}
-        List<Dim> dims = List.of(
-                new Dim("TechnicalMomentum", s -> s.getTechnicalMomentumScore()),
-                new Dim("VolumeAccumulation", s -> s.getVolumeAccumulationScore()),
-                new Dim("RelativeStrength", s -> s.getRelativeStrengthScore()),
-                new Dim("PriceStructure", s -> s.getPriceStructureScore()),
-                new Dim("Valuation", MultibaggerScore::getValuationScore),
-                new Dim("InstitutionalInterest", MultibaggerScore::getInstitutionalInterestScore),
-                new Dim("FinancialQuality", MultibaggerScore::getFinancialQualityScore),
-                new Dim("UnderDiscovery", MultibaggerScore::getUnderDiscoveryScore),
-                new Dim("InsiderPulse", MultibaggerScore::getInsiderPulseScore));
+        List<com.example.trading.learning.ScreeningCoverage.SignalCoverage> vector;
+        try {
+            vector = com.example.trading.learning.ScreeningCoverage.compute(scores);
+        } catch (RuntimeException e) {
+            // The tripwire must never take the screening run down with it: the coverage capture
+            // and shadow scoring run after this call. Reported, not swallowed - a check that could
+            // not run is not a check that passed.
+            log.warn("Dimension-collapse check could not run this screening ({}). Today's run was not "
+                    + "checked for a collapsed scoring dimension.", e.toString());
+            return;
+        }
 
         StringBuilder summary = new StringBuilder();
-        for (Dim d : dims) {
-            List<Integer> vals = new ArrayList<>();
-            for (MultibaggerScore s : scores) {
-                Integer v = d.get().apply(s);
-                if (v != null) vals.add(v);
+        for (var c : vector) {
+            // Only 0-100 signals: a spread on a ratio is not comparable (Gotcha 88).
+            if (!com.example.trading.learning.ScreeningCoverage.isScoreScaled(c.signal())) continue;
+            if (c.mean() == null || c.stdDev() == null) {
+                summary.append(String.format("%s=n/a(%d) ", c.signal(), c.measured()));
+            } else {
+                summary.append(String.format("%s=%.1f±%.1f ", c.signal(), c.mean(), c.stdDev()));
             }
-            if (vals.size() < 10) {
-                summary.append(String.format("%s=n/a(%d) ", d.name(), vals.size()));
-                continue;
-            }
-            double mean = vals.stream().mapToInt(Integer::intValue).average().orElse(0);
-            double var = vals.stream().mapToDouble(v -> (v - mean) * (v - mean)).sum() / vals.size();
-            double sd = Math.sqrt(var);
-            summary.append(String.format("%s=%.1f±%.1f ", d.name(), mean, sd));
+        }
 
-            if (sd < MIN_HEALTHY_DIMENSION_STDDEV) {
-                log.error("Multibagger dimension '{}' has collapsed: sd={} across {} stocks (mean {}). "
-                                + "It is not separating the universe, so its weight is contributing no "
-                                + "information to the composite. This is the shape of the 2026-04 "
-                                + "Institutional-Interest bug — check its upstream data source before "
-                                + "trusting today's ranking.",
-                        d.name(), String.format("%.2f", sd), vals.size(), String.format("%.1f", mean));
+        for (var alarm : com.example.trading.learning.ScreeningCoverage.collapseAlarms(vector)) {
+            if (alarm.level() == com.example.trading.learning.ScreeningCoverage.AlarmLevel.ERROR) {
+                log.error(alarm.message());
+            } else {
+                log.warn(alarm.message());
             }
         }
         log.info("Multibagger dimension spread (mean±sd): {}", summary.toString().trim());

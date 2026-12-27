@@ -30,6 +30,7 @@ public class MultibaggerScheduler {
     private final MarketHoursService marketHoursService;
     private final TokenManagementService tokenManagementService;
     private final com.example.trading.universe.UniverseExpansionService universeExpansionService;
+    private final com.example.trading.universe.UniverseConfig universeConfig;
 
     /**
      * Run full weekly screening on Saturday 08:00 IST. The Windows scheduled tasks start
@@ -55,8 +56,13 @@ public class MultibaggerScheduler {
             log.error("Multibagger Scheduler: ABORTING weekly screening — no valid broker token. "
                     + "The 07:50 startup login must have failed and Saturday has no refresh cron. "
                     + "Re-run manually via POST /api/multibagger/screen once a token is available.");
+            // Without this the jobs page reads the return as a two-millisecond success (B-032,
+            // verified by MultibaggerSchedulerTokenGuardTest; SPEC §56.3).
+            JobRunContext.skip("No valid broker token: the 07:50 startup login failed and Saturday "
+                    + "has no token refresh, so the weekly screening was not run");
             return;
         }
+        java.time.Instant runStart = java.time.Instant.now();
 
         log.info("Multibagger Scheduler: Starting weekly full screening...");
         try {
@@ -67,12 +73,23 @@ public class MultibaggerScheduler {
             // only caller of retireWeakSymbols: without it the "8 weak weeks -> retire" rule
             // in SPEC §30.3 never ran at all, so a promoted symbol could only ever be
             // evicted by the 100-symbol cap, and then on a score frozen at promotion time.
-            Map<String, Integer> latest = screenerService.getLatestScores().stream()
+            Map<String, Integer> latest = new java.util.HashMap<>(screenerService.getLatestScores().stream()
                     .filter(s -> s.getSymbol() != null && s.getCompositeScore() > 0)
                     .collect(java.util.stream.Collectors.toMap(
                             MultibaggerScore::getSymbol,
                             MultibaggerScore::getCompositeScore,
-                            (a, b) -> b));
+                            (a, b) -> b)));
+
+            // Promoted symbols the run did not score (all of them in observation mode) are
+            // re-scored here, evaluate-only (B-035), so retirement and the cap work on current
+            // numbers rather than the score each was promoted at (B-055). Only
+            // dynamic_universe is written. Bounded from the start of this run, not by the clock.
+            java.time.Instant rescoreDeadline = runStart.plus(java.time.Duration.ofMinutes(
+                    universeConfig.getRescoreDeadlineMinutes()));
+            Map<String, Integer> rescored =
+                    universeExpansionService.rescorePromotedMissingFrom(java.util.Set.copyOf(latest.keySet()), rescoreDeadline);
+            if (rescored != null) rescored.forEach(latest::putIfAbsent);
+
             if (latest.isEmpty()) {
                 log.warn("Multibagger Scheduler: no scores from this run — skipping retirement pass "
                         + "rather than ageing the promoted set against no evidence");

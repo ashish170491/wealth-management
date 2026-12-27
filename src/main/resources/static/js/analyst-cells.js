@@ -24,6 +24,7 @@ export const TARGET_STATUS = {
   SUPERSEDED: { type: 'neutral', label: 'Revised since' },
   UNPRICED: { type: 'unmeasured', label: NOT_MEASURED },
   UNPRICEABLE: { type: 'neutral', label: 'Ticker no longer trades' },
+  DUPLICATE: { type: 'neutral', label: 'Filed under the wrong company' },
 };
 
 /** What each status means, in a sentence, for the tooltip and the guide. */
@@ -34,6 +35,7 @@ export const STATUS_HELP = {
   SUPERSEDED: 'The same brokerage published a new target before this one ran its course, so the claim was withdrawn. It is not counted as a miss, but it is counted as a revision.',
   UNPRICED: 'The closing price on the day of the call could not be recovered, so there is nothing to measure this against yet.',
   UNPRICEABLE: 'The ticker this target was filed under no longer trades: the company was renamed or merged, or it was a temporary line such as a partly-paid share or a rights entitlement. It can never be measured, so it is kept on the record and left out of every hit rate.',
+  DUPLICATE: 'A second copy of a note that is already on file under the company it is about. The research feed also filed it under another company; it is kept on the record and left out of every count and hit rate.',
 };
 
 /** Sort order: resolved first (they carry information), then running, then unmeasurable. */

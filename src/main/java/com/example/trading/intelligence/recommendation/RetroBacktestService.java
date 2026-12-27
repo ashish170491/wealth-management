@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -58,24 +59,56 @@ public class RetroBacktestService {
                     "Wealth Signals bonus", "Analyst Signal bonus", "Insider Pulse");
 
     /**
+     * Candles required before a case is scored. At or above every scorer's own minimum
+     * (weekly momentum needs 26 weekly bars, about 130 days; volume 60; relative strength and
+     * price structure 50), so no dimension is scored on its insufficient-data default. Pinned
+     * by RetroBacktestServiceTest (Gotcha 78).
+     */
+    static final int MIN_HISTORY_CANDLES = 200;
+
+    /**
+     * The longest window any tested scorer reads: Price Structure's 52-week range (252 bars;
+     * Relative Strength's one-year return reads 250). A case scored on less sees a truncated
+     * window, so the fixture's listing-age rule is derived from this rather than stated as a
+     * free constant (B-050).
+     */
+    static final int LONGEST_SCORER_LOOKBACK_BARS = 252;
+
+    /** NSE trading days in a calendar year: 52 weeks of 5 days less about 12 exchange holidays. */
+    static final double NSE_TRADING_DAYS_PER_YEAR = 248.0;
+
+    /**
+     * Months a stock must have been listed before the as-of date (31-Dec of the year before
+     * its base year) for the longest scorer window to be full: 252 bars at ~248 a year rounds
+     * up to 13 calendar months.
+     */
+    static int minMonthsListedBeforeWindowEnd() {
+        return (int) Math.ceil(LONGEST_SCORER_LOOKBACK_BARS / NSE_TRADING_DAYS_PER_YEAR * 12);
+    }
+
+    /**
      * Acknowledged 2018-2023 multibaggers with the year their run began, paired with control
      * stocks from comparable sectors that did <i>not</i> multiply. Controls are not optional
      * garnish: without them a "winners scored 72 on momentum" figure means nothing, because
      * the whole market may have scored 72 that year.
      */
     static final List<RetroCase> DEFAULT_CASES = List.of(
-            new RetroCase("NSE:KPITTECH", 2020, true, "IT"),
+            // KPITTECH, POLYCAB and SONACOMS carry their listing month because each listed too
+            // close to its base year to ever be scored (B-050). They are kept, and reported by
+            // validateFixture() and in every run's skipDetails, rather than swapped: choosing
+            // a replacement or a later base year is a judgement for SPEC §33, not a code fix.
+            new RetroCase("NSE:KPITTECH", 2020, true, "IT", YearMonth.of(2019, 4)),
             new RetroCase("NSE:TANLA", 2020, true, "IT"),
             new RetroCase("NSE:DEEPAKNTR", 2019, true, "Chemicals"),
             new RetroCase("NSE:VBL", 2020, true, "Consumer"),
-            new RetroCase("NSE:POLYCAB", 2020, true, "Capital Goods"),
+            new RetroCase("NSE:POLYCAB", 2020, true, "Capital Goods", YearMonth.of(2019, 4)),
             new RetroCase("NSE:CGPOWER", 2021, true, "Capital Goods"),
             new RetroCase("NSE:APLAPOLLO", 2019, true, "Metals"),
             new RetroCase("NSE:PERSISTENT", 2020, true, "IT"),
             // JBCHEPHARM deliberately omitted: B-027 established the ticker no longer
             // resolves at the broker. Per Gotcha 14, a dead symbol is removed, never
             // replaced with a guess.
-            new RetroCase("NSE:SONACOMS", 2021, true, "Auto"),
+            new RetroCase("NSE:SONACOMS", 2021, true, "Auto", YearMonth.of(2021, 6)),
 
             new RetroCase("NSE:WIPRO", 2020, false, "IT"),
             new RetroCase("NSE:TECHM", 2020, false, "IT"),
@@ -97,18 +130,23 @@ public class RetroBacktestService {
     public RetroBacktestResult run(List<RetroCase> cases) {
         List<RetroCase> work = (cases == null || cases.isEmpty()) ? DEFAULT_CASES : cases;
         List<RetroScore> scored = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
+        List<RetroSkip> skips = new ArrayList<>();
 
         for (RetroCase c : work) {
+            // A case whose listing cannot fill the longest scorer window is reported up front,
+            // and costs no broker call: no amount of history fetching can score it.
+            Optional<String> listing = listingProblem(c);
+            if (listing.isPresent()) {
+                skips.add(new RetroSkip(c.symbol(), c.baseYear(), group(c), "LISTED_TOO_RECENTLY",
+                        null, listing.get()));
+                continue;
+            }
             try {
-                RetroScore s = scoreAsOf(c);
-                if (s == null) {
-                    skipped.add(c.symbol() + " (" + c.baseYear() + "): no usable history");
-                } else {
-                    scored.add(s);
-                }
+                Attempt a = scoreAsOf(c);
+                if (a.score() != null) scored.add(a.score());
+                else skips.add(a.skip());
             } catch (Exception e) {
-                skipped.add(c.symbol() + " (" + c.baseYear() + "): " + e.getMessage());
+                skips.add(new RetroSkip(c.symbol(), c.baseYear(), group(c), "ERROR", null, e.getMessage()));
             }
         }
 
@@ -124,41 +162,97 @@ public class RetroBacktestService {
             separation.put(dim, DimensionSeparation.of(dim, win, ctl));
         }
 
+        List<String> skipped = skips.stream()
+                .map(k -> k.symbol() + " (" + k.baseYear() + ", " + k.group().toLowerCase() + "): " + k.detail())
+                .toList();
         // Loud about what was dropped: a silent cap reads as full coverage (no-silent-caps rule).
-        if (!skipped.isEmpty()) {
+        if (!skips.isEmpty()) {
             log.warn("Retro-backtest: {} of {} cases could not be scored: {}",
-                    skipped.size(), work.size(), skipped);
+                    skips.size(), work.size(), skipped);
         }
+
+        int winnersRequested = (int) work.stream().filter(RetroCase::winner).count();
+        int winnersScored = (int) scored.stream().filter(RetroScore::isWinner).count();
 
         return RetroBacktestResult.builder()
                 .casesRequested(work.size())
                 .casesScored(scored.size())
+                .winnersRequested(winnersRequested)
+                .winnersScored(winnersScored)
+                .controlsRequested(work.size() - winnersRequested)
+                .controlsScored(scored.size() - winnersScored)
                 .skipped(skipped)
+                .skipDetails(skips)
                 .scores(scored)
                 .separation(separation)
                 .testedDimensions(TESTED_DIMENSIONS)
                 .untestedDimensions(UNTESTED_DIMENSIONS)
+                .minHistoryCandles(MIN_HISTORY_CANDLES)
+                .listingRule(String.format("A case needs at least %d candles before 31-Dec of the year "
+                                + "before its base year, and a listing at least %d months before that date "
+                                + "(the longest scorer window is %d trading days).",
+                        MIN_HISTORY_CANDLES, minMonthsListedBeforeWindowEnd(), LONGEST_SCORER_LOOKBACK_BARS))
                 .caveat("Winners and controls were both selected in 2026 with knowledge of what "
                         + "happened. This can show a dimension was blind to the winners; it cannot "
-                        + "show a dimension works. Fundamental dimensions are untested — no "
-                        + "point-in-time fundamentals exist before ~Mar-2025.")
+                        + "show a dimension works. Fundamental dimensions are untested - no "
+                        + "point-in-time fundamentals exist before ~Mar-2025. With a handful of "
+                        + "cases a side, one stock can move a group's average a long way: read the "
+                        + "median, the spread and the leave-one-out shift beside every gap.")
                 .build();
+    }
+
+    /**
+     * Cases in a fixture that can never be scored, with the reason. A case without a recorded
+     * listing month is not checked here; the candle gate still checks it at run time.
+     */
+    static List<FixtureProblem> validateFixture(List<RetroCase> cases) {
+        List<FixtureProblem> out = new ArrayList<>();
+        for (RetroCase c : cases) {
+            listingProblem(c).ifPresent(r -> out.add(new FixtureProblem(c.symbol(), c.baseYear(), group(c), r)));
+        }
+        return out;
+    }
+
+    private static Optional<String> listingProblem(RetroCase c) {
+        if (c.listedOn() == null) return Optional.empty();
+        LocalDate asOf = LocalDate.of(c.baseYear() - 1, 12, 31);
+        LocalDate latestListing = asOf.minusMonths(minMonthsListedBeforeWindowEnd());
+        // Conservative: treat the listing as the end of its month.
+        if (c.listedOn().atEndOfMonth().isAfter(latestListing)) {
+            return Optional.of(String.format("listed %s, but base year %d needs a listing by %s to "
+                            + "fill the %d-day scoring window ending %s",
+                    c.listedOn(), c.baseYear(), YearMonth.from(latestListing),
+                    LONGEST_SCORER_LOOKBACK_BARS, asOf));
+        }
+        return Optional.empty();
+    }
+
+    private static String group(RetroCase c) {
+        return c.winner() ? "WINNER" : "CONTROL";
     }
 
     /**
      * Reconstruct the price/volume-only dimensions using candles up to 31-Dec of the year
      * BEFORE the base year, so the scoring never sees the move it is supposed to predict.
      */
-    private RetroScore scoreAsOf(RetroCase c) {
+    private Attempt scoreAsOf(RetroCase c) {
         String to = (c.baseYear() - 1) + "-12-31 15:30:00";
         String from = (c.baseYear() - 4) + "-01-01 09:15:00";
 
         List<Map<String, Object>> history = marketDataService.getRecentCandles(c.symbol(), "day", from, to);
-        if (history == null || history.size() < 200) return null;
+        int candles = history == null ? 0 : history.size();
+        if (candles < MIN_HISTORY_CANDLES) {
+            return Attempt.skipped(new RetroSkip(c.symbol(), c.baseYear(), group(c), "INSUFFICIENT_HISTORY",
+                    candles, String.format("%d daily candles between %s and %s, %d needed",
+                            candles, from.substring(0, 10), to.substring(0, 10), MIN_HISTORY_CANDLES)));
+        }
 
         List<Map<String, Object>> nifty = marketDataService.getRecentCandles("NSE:NIFTY 50", "day", from, to);
         double asOfPrice = closeOf(history.get(history.size() - 1));
-        if (asOfPrice <= 0) return null;
+        if (asOfPrice <= 0) {
+            return Attempt.skipped(new RetroSkip(c.symbol(), c.baseYear(), group(c), "NO_AS_OF_PRICE",
+                    candles, "the last candle before the base year has no usable close"));
+        }
 
         Map<String, Integer> dims = screenerService.scoreTechnicalDimensions(history, nifty, asOfPrice);
 
@@ -175,7 +269,7 @@ public class RetroBacktestService {
             log.debug("Retro-backtest: forward return unavailable for {}: {}", c.symbol(), e.getMessage());
         }
 
-        return RetroScore.builder()
+        return Attempt.scored(RetroScore.builder()
                 .symbol(c.symbol())
                 .baseYear(c.baseYear())
                 .winner(c.winner())
@@ -183,7 +277,7 @@ public class RetroBacktestService {
                 .asOfPrice(asOfPrice)
                 .forwardReturnPercent(forwardReturn)
                 .dimensionScores(dims)
-                .build();
+                .build());
     }
 
     private static double closeOf(Map<String, Object> candle) {
@@ -193,7 +287,36 @@ public class RetroBacktestService {
 
     // ---- DTOs ----
 
-    public record RetroCase(String symbol, int baseYear, boolean winner, String sector) {}
+    /**
+     * One fixture case. {@code listedOn} is the listing month when it matters (a listing close
+     * to the base year); null means it was not recorded, and the candle gate checks at run time.
+     */
+    public record RetroCase(String symbol, int baseYear, boolean winner, String sector, YearMonth listedOn) {
+        public RetroCase(String symbol, int baseYear, boolean winner, String sector) {
+            this(symbol, baseYear, winner, sector, null);
+        }
+    }
+
+    /**
+     * A case that was not scored. {@code group} is WINNER or CONTROL so a reader can see which
+     * side of the comparison lost it; {@code candles} is null when no history was fetched.
+     * Reasons: LISTED_TOO_RECENTLY, INSUFFICIENT_HISTORY, NO_AS_OF_PRICE, ERROR.
+     */
+    public record RetroSkip(String symbol, int baseYear, String group, String reason, Integer candles,
+                            String detail) {}
+
+    /** A fixture case that can never be scored, found before any broker call. */
+    public record FixtureProblem(String symbol, int baseYear, String group, String reason) {}
+
+    private record Attempt(RetroScore score, RetroSkip skip) {
+        static Attempt scored(RetroScore s) {
+            return new Attempt(s, null);
+        }
+
+        static Attempt skipped(RetroSkip k) {
+            return new Attempt(null, k);
+        }
+    }
 
     @Data
     @Builder
@@ -217,6 +340,17 @@ public class RetroBacktestService {
         private Double gap;              // winnerMean - controlMean
         private int winnerCount;
         private int controlCount;
+        /** Sample standard deviation; null below two values, never zero by default. */
+        private Double winnerSd;
+        private Double controlSd;
+        private Double winnerMedian;
+        private Double controlMedian;
+        /**
+         * The largest change in {@code gap} from leaving out any one case, either side. A gap
+         * of +12 with a shift of 20 rests on one stock. Null when no case can be dropped
+         * while leaving both sides measured.
+         */
+        private Double leaveOneOutMaxShift;
         private String reading;
 
         static DimensionSeparation of(String dim, List<Integer> win, List<Integer> ctl) {
@@ -238,8 +372,50 @@ public class RetroBacktestService {
             return DimensionSeparation.builder()
                     .dimension(dim).winnerMean(wm).controlMean(cm).gap(gap)
                     .winnerCount(win.size()).controlCount(ctl.size())
+                    .winnerSd(sd(win)).controlSd(sd(ctl))
+                    .winnerMedian(median(win)).controlMedian(median(ctl))
+                    .leaveOneOutMaxShift(gap == null ? null : leaveOneOutMaxShift(win, ctl, gap))
                     .reading(reading)
                     .build();
+        }
+
+        private static Double sd(List<Integer> xs) {
+            if (xs == null || xs.size() < 2) return null;
+            double m = mean(xs);
+            double ss = 0;
+            for (int x : xs) ss += (x - m) * (x - m);
+            return Math.sqrt(ss / (xs.size() - 1));
+        }
+
+        private static Double median(List<Integer> xs) {
+            if (xs == null || xs.isEmpty()) return null;
+            List<Integer> sorted = new ArrayList<>(xs);
+            Collections.sort(sorted);
+            int n = sorted.size();
+            return n % 2 == 1 ? sorted.get(n / 2) : (sorted.get(n / 2 - 1) + sorted.get(n / 2)) / 2.0;
+        }
+
+        private static Double leaveOneOutMaxShift(List<Integer> win, List<Integer> ctl, double gap) {
+            Double max = null;
+            double wm = mean(win);
+            double cm = mean(ctl);
+            if (win.size() >= 2) {
+                for (int i = 0; i < win.size(); i++) {
+                    List<Integer> rest = new ArrayList<>(win);
+                    rest.remove(i);
+                    double shift = Math.abs((mean(rest) - cm) - gap);
+                    if (max == null || shift > max) max = shift;
+                }
+            }
+            if (ctl.size() >= 2) {
+                for (int i = 0; i < ctl.size(); i++) {
+                    List<Integer> rest = new ArrayList<>(ctl);
+                    rest.remove(i);
+                    double shift = Math.abs((wm - mean(rest)) - gap);
+                    if (max == null || shift > max) max = shift;
+                }
+            }
+            return max;
         }
 
         private static Double mean(List<Integer> xs) {
@@ -253,7 +429,16 @@ public class RetroBacktestService {
     public static class RetroBacktestResult {
         private int casesRequested;
         private int casesScored;
+        private int winnersRequested;
+        private int winnersScored;
+        private int controlsRequested;
+        private int controlsScored;
+        /** Human-readable skip lines, kept for existing readers. */
         private List<String> skipped;
+        /** The same skips, structured, with the group each case belonged to (B-050). */
+        private List<RetroSkip> skipDetails;
+        private int minHistoryCandles;
+        private String listingRule;
         private List<RetroScore> scores;
         private Map<String, DimensionSeparation> separation;
         private List<String> testedDimensions;

@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Sends a consolidated pre-market morning briefing email at 9:30 AM IST on weekdays.
@@ -42,6 +43,11 @@ public class MorningBriefingService {
     private final com.example.trading.macro.MacroReportRenderer macroReportRenderer;
     /** SPEC 44.6 (B-194). DB-only: the same checks the Data health screen shows. */
     private final DataHealthChecks dataHealthChecks;
+    /**
+     * B-069. DB-only: the reconciled signal every other holdings surface shows, so the briefing
+     * cannot print the raw momentum signal beside a red flag the dashboard has already acted on.
+     */
+    private final com.example.trading.holdings.HoldingsBuyTimingService buyTimingService;
 
     private static final DateTimeFormatter DATE_DISPLAY = DateTimeFormatter.ofPattern("dd MMM yyyy");
 
@@ -300,6 +306,30 @@ public class MorningBriefingService {
     // Section 3: Holdings Near Key Levels
     // ============================================================
 
+    /**
+     * B-069. The signal the briefing shows: the dashboard's reconciled one, never the raw momentum
+     * rule. A quality problem may veto a buy (SPEC 6.6, {@code SignalReconciliation}); the stored
+     * {@code holdings.recommendation} is never modified (Gotcha 69). Falls back to the stored signal
+     * only when no reconciled one exists for the holding.
+     */
+    static String displayedSignal(HoldingsEntity h,
+                                  Map<String, com.example.trading.holdings.HoldingsBuyTimingService.HoldingBuyTiming> timing) {
+        var t = timing == null ? null : timing.get(h.getSymbol());
+        String signal = t != null && t.displaySignal() != null ? t.displaySignal() : h.getRecommendation();
+        return signal != null ? signal : "HOLD";
+    }
+
+    /** Reconciled signals per holding; empty (raw signal shown, and the log says so) when unavailable. */
+    private Map<String, com.example.trading.holdings.HoldingsBuyTimingService.HoldingBuyTiming> reconciledTiming() {
+        try {
+            return buyTimingService.buildAll();
+        } catch (Exception e) {
+            log.warn("Morning Briefing: signal reconciliation unavailable, the near-levels table will show "
+                    + "the raw momentum signal and may disagree with the dashboard: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
     private String buildHoldingsNearLevelsSection() {
         try {
             List<HoldingsEntity> allHoldings = holdingsRepository.findActive();
@@ -331,6 +361,7 @@ public class MorningBriefingService {
                                 "No holdings are currently within 2% of their support or resistance levels."));
             }
 
+            Map<String, com.example.trading.holdings.HoldingsBuyTimingService.HoldingBuyTiming> timing = reconciledTiming();
             StringBuilder body = new StringBuilder();
             body.append(templateService.tableStart("Symbol", "Price", "S1", "R1", "P&L%", "Trend", "Near Level", "Action"));
 
@@ -368,7 +399,7 @@ public class MorningBriefingService {
                 String trend = h.getTrendDirection() != null ? h.getTrendDirection() : "N/A";
                 String trendBadge = templateService.badge(trend, templateService.getTrendBadgeType(trend));
 
-                String recommendation = h.getRecommendation() != null ? h.getRecommendation() : "HOLD";
+                String recommendation = displayedSignal(h, timing);
                 String recBadge = templateService.badge(recommendation, templateService.getRecommendationBadgeType(recommendation));
 
                 body.append(templateService.tableRow(

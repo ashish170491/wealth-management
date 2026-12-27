@@ -27,4 +27,8 @@ public interface DynamicUniverseRepository extends JpaRepository<DynamicUniverse
 
     @Query("SELECT count(d) FROM DynamicUniverseEntity d WHERE d.active = true AND d.status = 'PROMOTED'")
     long countPromoted();
+
+    /** When the expansion funnel last touched a row: the discovery page's freshness stamp (B-052). */
+    @Query("SELECT MAX(d.updatedAt) FROM DynamicUniverseEntity d")
+    java.time.LocalDateTime findLatestUpdatedAt();
 }

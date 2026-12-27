@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FundamentalsImportTest {
 
-    private final FundamentalsHistoryService service = new FundamentalsHistoryService(null, null);
+    private final FundamentalsHistoryService service = new FundamentalsHistoryService(null, null, null);
 
     /** A cut-down screener.in "Data Sheet" export: metrics down, years across. */
     private static final String SCREENER_CSV = String.join("\n",

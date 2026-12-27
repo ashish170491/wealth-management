@@ -362,14 +362,35 @@ function exitTable(rows) {
   ], rows, { sortKey: 'pnl', sortDir: 'asc' });
 }
 
+/**
+ * Holdings whose thesis is weakening — the one list the section's table draws and its heading
+ * counts (B-125). Two copies of this filter let the heading count NO_DATA and STALE rows the
+ * table hides, so a folded heading read one more than the list beneath it (SPEC 27.15).
+ */
+function driftedRows(rows) {
+  return (rows || []).filter((d) => ['WATCH', 'DECAYING', 'BROKEN'].includes(d.verdict));
+}
+
+/** Holdings the drift check could not compare, named rather than silently left out. */
+function uncheckedDriftNote(rows) {
+  const notChecked = (rows || []).filter((d) => ['NO_DATA', 'STALE'].includes(d.verdict));
+  const partly = (rows || []).filter((d) => d.verdict === 'INTACT' && missing(d.delta30d));
+  if (!notChecked.length && !partly.length) return null;
+  const names = (list) => list.map((d) => displaySymbol(d.symbol)).join(', ');
+  return el('div.muted', { style: 'font-size:13px;margin-top:8px' },
+    notChecked.length ? el('div', {}, `Could not be checked (no usable score history): ${names(notChecked)}.`) : null,
+    partly.length ? el('div', {}, `Only partly checked — no score from about 30 days ago to compare with: ${names(partly)}.`) : null);
+}
+
 function decayTable(rows) {
-  const live = (rows || []).filter((d) => !['INTACT', 'NO_DATA', 'STALE'].includes(d.verdict));
+  const live = driftedRows(rows);
   if (live.length === 0) {
-    return el('div.alert.success', {},
-      el('div.alert-title', {}, 'No thesis drift detected'),
-      el('div', {}, 'Every holding the app can score still scores about as well as it did a month ago.'));
+    return [el('div.alert.info', {},
+      el('div.alert-title', {}, 'No thesis drift found'),
+      el('div', {}, 'No holding the app could compare has lost meaningful ground on its score. Holdings it could not compare are named below, if any.')),
+    uncheckedDriftNote(rows)];
   }
-  return table([
+  return [table([
     { key: 'symbol', label: 'Stock', render: symbolCell },
     { key: 'verdict', label: 'Verdict', render: (d) => badge(d.verdict) },
     { key: 'currentScore', label: 'Score Now', align: 'r', render: (d) => (missing(d.currentScore) ? unmeasured() : num(d.currentScore)) },
@@ -378,7 +399,7 @@ function decayTable(rows) {
     { key: 'delta60d', label: '60-Day Change', align: 'r', render: (d) => (missing(d.delta60d) ? unmeasured('No score 60 days ago') : el('span', { class: sign(d.delta60d) }, num(d.delta60d))) },
     { key: 'pnlPercent', label: 'Your Return', align: 'r', render: (d) => (missing(d.pnlPercent) ? unmeasured() : el('span', { class: sign(d.pnlPercent) }, pct(d.pnlPercent))) },
     { key: 'reason', label: 'Detail', sortable: false },
-  ], live, { sortKey: 'relativeDelta30d', sortDir: 'asc' });
+  ], live, { sortKey: 'relativeDelta30d', sortDir: 'asc' }), uncheckedDriftNote(rows)];
 }
 
 function accumulateTable(rows) {
@@ -471,7 +492,7 @@ function renderActions() {
     'Thesis drift compares each holding’s score today against its score 30 and 60 days ago. A falling score often shows up before the price does, which is exactly why it is worth watching. Holdings the app cannot score are left out rather than shown as zero.',
     // Holdings whose thesis is NOT intact — the list this section exists to surface. A count
     // of every holding would be a number describing a different list from the one below it.
-    decayTable(data.decay)), (data.decay || []).filter((d) => d.verdict && d.verdict !== 'INTACT').length));
+    decayTable(data.decay)), driftedRows(data.decay).length));
 
   const young = youngListingsSection();
   if (young) nodes.push(young);
@@ -1272,8 +1293,12 @@ function renderAnalysis() {
         + 'so read a breach as "this comparison has not been set up" rather than as a problem with '
         + 'the portfolio.' : ''),
     driftPanel(data.drift)),
-    data.drift && data.drift.buckets ? (offTarget ? `${offTarget} off target` : 'On target') : null,
-    { type: offTarget ? 'warning' : 'success' }));
+    // Unset targets are not a plan to be on or off (B-125, Gotcha 68): a seeded default breaching
+    // says nothing about the portfolio, so the heading says the targets are not set.
+    !(data.drift && data.drift.buckets) ? null
+      : (data.drift.targetsStated !== true ? 'Targets not set'
+        : (offTarget ? `${offTarget} off target` : 'On target')),
+    { type: !(data.drift && data.drift.targetsStated === true) ? 'neutral' : (offTarget ? 'warning' : 'success') }));
 
   return nodes;
 }

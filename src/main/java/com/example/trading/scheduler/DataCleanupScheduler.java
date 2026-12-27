@@ -22,9 +22,13 @@ import java.util.Map;
  * Cleanup targets:
  * - Completed trades (old historical data)
  * - Strategy execution logs
- * - Sector reversal signals
  * - Holdings history
  * - Historical candles
+ *
+ * <p>Never the sector-reversal record (B-182). That engine was removed on 2026-09-03 and its rows
+ * are the evidence for removing it (SPEC 25.1, 39.3). A 60-day arm here went on pruning them and
+ * had emptied the table by 4 Nov 2026. A guard test in the scheduler package fails if any
+ * cleanup class refers to that record again.
  */
 @Service
 @Slf4j
@@ -35,7 +39,6 @@ public class DataCleanupScheduler {
     private final DataCleanupConfig config;
     private final TradeRepository tradeRepository;
     private final StrategyExecutionLogRepository strategyLogRepository;
-    private final SectorReversalRepository sectorReversalRepository;
     private final HoldingsHistoryRepository holdingsHistoryRepository;
     private final com.example.trading.watchlist.WatchlistSnapshotRepository watchlistSnapshotRepository;
     private final com.example.trading.watchlist.WatchlistConfig watchlistConfig;
@@ -76,10 +79,6 @@ public class DataCleanupScheduler {
             // Cleanup strategy execution logs
             int strategyLogsDeleted = cleanupStrategyLogs();
             deletionStats.put("Strategy Logs", strategyLogsDeleted);
-
-            // Cleanup sector reversal signals
-            int sectorReversalDeleted = cleanupSectorReversalSignals();
-            deletionStats.put("Sector Reversal", sectorReversalDeleted);
 
             // Cleanup holdings history
             int holdingsHistoryDeleted = cleanupHoldingsHistory();
@@ -169,14 +168,6 @@ public class DataCleanupScheduler {
         int deleted = strategyLogRepository.deleteByTimestampBefore(cutoffDate);
         log.debug("Deleted {} strategy logs older than {} days", 
                 deleted, config.getStrategyLogsRetentionDays());
-        return deleted;
-    }
-
-    private int cleanupSectorReversalSignals() {
-        LocalDateTime cutoffDate = LocalDateTime.now().minusDays(config.getSectorReversalRetentionDays());
-        int deleted = sectorReversalRepository.deleteByCreatedAtBefore(cutoffDate);
-        log.debug("Deleted {} sector reversal signals older than {} days", 
-                deleted, config.getSectorReversalRetentionDays());
         return deleted;
     }
 

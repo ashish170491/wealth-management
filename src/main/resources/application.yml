@@ -1,3 +1,11 @@
+# B-183. Tomcat listens on the loopback address only, as SPEC 27.5 states. This app has no
+# authentication, and with no address it bound every interface, so any device on the same
+# network could call every endpoint, including the ones that write. Open the dashboard at
+# http://localhost:8080 on this machine; other devices are refused by design.
+server:
+  address: 127.0.0.1
+  port: 8080
+
 spring:
   profiles:
     active: default
@@ -424,6 +432,11 @@ trading:
       retirement-composite: 45
       retirement-consecutive-runs: 8  # Weak for 8 straight weekly runs before being dropped
       recent-ipo-months: 36
+      # B-055: promoted rows missing from the Saturday run are re-scored (evaluate, never publish)
+      # and the cap ranks only composites at most this many days old; an older or missing one
+      # is never ranked, so the cap waits for the next re-score instead of evicting on it.
+      cap-rank-max-age-days: 8
+      rescore-deadline-minutes: 60    # From the start of the 08:00 SAT run; no new re-score after this
     # Technical parameters
     weekly-ema-short: 12                   # Weekly EMA short period
     weekly-ema-long: 26                    # Weekly EMA long period
@@ -523,8 +536,9 @@ stock-filter:
     enabled: true                           # Enable/disable automated cleanup
     trades-retention-days: 90               # Keep completed trades for 90 days (3 months)
     strategy-logs-retention-days: 30        # Keep strategy logs for 30 days
-    sector-reversal-retention-days: 60      # Frozen history: the engine was removed 2026-09-03,
-                                            # this only prunes what it already wrote.
+    # No sector-reversal retention (B-182). The engine was removed 2026-09-03 and its rows are
+    # the evidence for that removal (SPEC 25.1, 39.3), so nothing prunes them. A 60-day key here
+    # emptied the table by 4 Nov 2026.
     holdings-history-retention-days: 1095   # Keep holdings history for 1095 days (3 years).
                                             # Raised from 180 on 2026-08-24: this table is the
                                             # dashboard's portfolio-value time series (SPEC §27).
@@ -725,7 +739,10 @@ logging:
     rollingpolicy:
       max-file-size: 10MB
       total-size-cap: 100MB
-      max-history: 5
+      max-history: 30          # B-008. Was 5: after a long weekend that left about two
+                               # trading days, too short for a post-mortem. An ordinary day is
+                               # ~0.7 MB, so 30 days is ~21 MB, inside the 100 MB cap; on heavy
+                               # screening days the cap deletes the oldest archives first.
   level:
     com.example.trading: DEBUG
     org.springframework.web.reactive.function.client.ExchangeFunctions: TRACE

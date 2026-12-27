@@ -183,9 +183,8 @@ public class MultibaggerController {
         Map<String, Object> response = new HashMap<>();
         try {
             List<MultibaggerScore> scores = screenerService.runFullScreening();
-            long candidates = scores.stream()
-                    .filter(s -> s.getCompositeScore() >= config.getMinScoreForCandidate())
-                    .count();
+            // The candidate rule, not its absolute floor alone (B-170).
+            long candidates = screenerService.countCandidates(scores);
 
             response.put("status", "SUCCESS");
             response.put("totalScreened", scores.size());
@@ -301,7 +300,7 @@ public class MultibaggerController {
      * Under-the-radar candidates from the most recent screening run that actually has rows
      * (SPEC §12.10). DB-only and fast — safe for a dashboard page load.
      *
-     * <p>Walks back through {@code findScreeningDates()} rather than defaulting to today:
+     * <p>Reads the latest complete run ({@code ScreeningRuns}, B-180) rather than defaulting to today:
      * today has no rows until the 14:00 run, and the in-memory cache is empty after the
      * daily restart (Gotcha 20).
      *
@@ -311,21 +310,24 @@ public class MultibaggerController {
     public ResponseEntity<Map<String, Object>> getUnderRadar(
             @RequestParam(required = false) Integer minUnderDiscovery) {
         int floor = minUnderDiscovery != null ? minUnderDiscovery : config.getUnderRadarMinScore();
-        List<LocalDate> dates = scoreRepository.findScreeningDates();
+        // The latest COMPLETE run (B-180): a single-stock screen writes one row under today's
+        // date, and the newest date with rows is then not a screening run.
+        java.util.Optional<LocalDate> complete =
+                com.example.trading.multibagger.ScreeningRuns.latestCompleteDate(scoreRepository);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        if (dates == null || dates.isEmpty()) {
+        if (complete.isEmpty()) {
             out.put("screeningDate", null);
             out.put("stocks", List.of());
             out.put("note", "No screening has been persisted yet.");
             return ResponseEntity.ok(out);
         }
 
-        LocalDate latest = dates.get(0);
+        LocalDate latest = complete.get();
         List<MultibaggerScoreEntity> rows = scoreRepository
                 .findByScreeningDateOrderByCompositeScoreDesc(latest).stream()
                 .filter(s -> s.getUnderDiscoveryScore() != null)
-                .filter(s -> s.getCompositeScore() >= 65)
+                .filter(s -> s.getCompositeScore() >= MultibaggerConfig.UNDER_RADAR_MIN_COMPOSITE)
                 .filter(s -> s.getUnderDiscoveryScore() >= floor)
                 .sorted(Comparator.comparing(MultibaggerScoreEntity::getUnderDiscoveryScore).reversed())
                 .collect(Collectors.toList());
@@ -335,6 +337,7 @@ public class MultibaggerController {
 
         out.put("screeningDate", latest);
         out.put("minUnderDiscovery", floor);
+        out.put("minComposite", MultibaggerConfig.UNDER_RADAR_MIN_COMPOSITE);
         out.put("stocks", rows);
         // Surfaced rather than hidden: a stock with no under-discovery score was not
         // measured (quality gate, or missing shareholding data) — it is not a zero.

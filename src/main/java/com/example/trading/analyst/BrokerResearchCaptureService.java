@@ -17,11 +17,11 @@ import java.util.function.BooleanSupplier;
  *
  * <p><b>This is the primary capture path; the headline parser is the fallback.</b> Every field
  * {@link AnalystTargetParser} and {@link HeadlineSubjectResolver} work to infer is published
- * here as a field, which removes three classes of defect outright — a target truncated by a
- * corrupt separator (B-111), a company name resolving to a bigger company whose name it contains
- * (B-109), and a commodity contract resolving to the exchange that lists it (B-110). Measured on
- * 6,275 historical headlines the parser produced 611 rows with 4 wrong; this path produces a row
- * per published note with none of those failure modes available to it.
+ * here as a field. That was meant to remove three classes of defect outright, and it removed
+ * fewer: the feed itself sent Rs 13 for a note headed "Rs 13\800" (B-111), so the heading is now
+ * checked against the target field before a row is stored; and its stock id can name the parent
+ * of the company a note is about (L&amp;T for L&amp;T Finance, B-109), which {@link FeedSubjectCheck}
+ * now tests for. Measured on 6,275 historical headlines the parser produced 611 rows with 4 wrong.
  *
  * <p><b>It also removes the four selection filters</b> that made §49's coverage thin. A headline
  * had to exist, name a house, carry a rupee figure, and name a company the resolver knew. Here
@@ -171,6 +171,13 @@ public class BrokerResearchCaptureService {
     private Outcome store(BrokerResearchRow row, List<FeedSubjectCheck.Entry> directory) {
         LocalDate on = row.effectiveDate();
         if (on == null || row.targetPrice() <= 0) return Outcome.REJECTED;
+        String contradiction = BrokerResearchParser.headingContradiction(row.heading(), row.targetPrice());
+        if (contradiction != null) {
+            // WARN: a note the ledger chose not to file must be visible, with its reason (B-054).
+            log.warn("Analyst ledger: note {} from {} not filed - {} (B-111)",
+                    row.feedId(), row.brokerage(), contradiction);
+            return Outcome.REJECTED;
+        }
 
         String symbol = null;
         String company = null;

@@ -106,8 +106,7 @@ public final class FeedSubjectCheck {
      * @param directory  every id the map has resolved, for the "is it another company?" test
      */
     public static Decision decide(String heading, String pdfUrl, List<Entry> candidates, List<Entry> directory) {
-        String subject = headingCompany(heading);
-        if (subject == null) subject = slugCompany(pdfUrl);
+        String subject = moreSpecificSubject(headingCompany(heading), slugCompany(pdfUrl));
         if (candidates == null || candidates.isEmpty()) {
             return new Decision(Kind.NO_ID, null, subject, List.of(), "no feed id resolved");
         }
@@ -123,7 +122,7 @@ public final class FeedSubjectCheck {
         }
         for (Entry c : usable) {
             if (agrees(subject, c.symbol(), c.label())) {
-                return new Decision(Kind.USE, c, subject, List.of(), "the id's company matches the note");
+                return preferSpecific(subject, c, candidates, usable, directory);
             }
         }
         if (usable.isEmpty()) {
@@ -154,6 +153,196 @@ public final class FeedSubjectCheck {
         }
         return new Decision(Kind.USE, usable.get(0), subject, List.of(),
                 "the names differ but the note names no other company the feed knows (a rename or an abbreviation)");
+    }
+
+    // ---- a group company is not its parent (B-109, B-207) ------------------------------------
+
+    /**
+     * The words that tell one company in a business group from another: L&amp;T from L&amp;T
+     * Finance, ICICI Prudential Life from ICICI Prudential AMC, Bajaj Finance from Bajaj Finserv.
+     * The general check treats most of them as industry words that prove nothing (GENERIC), which
+     * is right for telling two unrelated companies apart and wrong here: "Larsen" agrees with
+     * "Larsen and Toubro Finance" on one word, and the word it does not carry is the one that names
+     * a different listed company.
+     */
+    private static final Set<String> GROUP_SEPARATORS = Set.of(
+            "amc", "finance", "financial", "finserv", "bank", "life", "insurance", "securities",
+            "holdings", "housing", "technology", "technologies", "infotech", "capital");
+
+    /**
+     * Long-form names the feed's short labels abbreviate. A multi-word phrase cannot go in
+     * {@link #FOLD}, which works one word at a time, so the subject is rewritten before comparison:
+     * "Larsen and Toubro Finance" is also read as "L and T Finance" and "LT Finance", which is how
+     * the feed labels L&amp;T Finance ("L&amp;T Finance") and L&amp;T Technology ("LT Technology").
+     */
+    private static final Map<List<String>, List<List<String>>> LONG_FORMS = Map.of(
+            List.of("larsen", "and", "toubro"), List.of(List.of("l", "and", "t"), List.of("lt")));
+
+    /**
+     * A PDF file name that continues the heading's name is the more specific of the two: #3001's
+     * heading says "Larsen and Toubro" and its file is "Larsen-and-Toubro-Finance-Holdings". Used
+     * only when the file name begins with every word of the heading's name, so a file named after
+     * another company (#1711's "Hyundai-Motor" under a Bharti Airtel heading) never replaces it.
+     */
+    static String moreSpecificSubject(String headingSubject, String slugSubject) {
+        if (headingSubject == null) return slugSubject;
+        if (slugSubject == null) return headingSubject;
+        List<String> h = meaningful(headingSubject), s = meaningful(slugSubject);
+        if (h.isEmpty() || s.size() <= h.size()) return headingSubject;
+        for (int i = 0; i < h.size(); i++) if (!h.get(i).equals(s.get(i))) return headingSubject;
+        return slugSubject;
+    }
+
+    /**
+     * {@code chosen} agrees with the note. Is there a listing whose name the note names more
+     * completely? A candidate agrees on one word ("Larsen"); when the note also carries a word
+     * that separates a group company ("Finance") which the chosen label lacks and another label
+     * has, the note is about that other company. Among the row's own ids that one is used (it
+     * picks between the feed's own answers, as for the two-id rows); a listing only in the id
+     * map refuses the note, because this check never re-files (see the class note).
+     */
+    private static Decision preferSpecific(String subject, Entry chosen, List<Entry> candidates,
+                                           List<Entry> usable, List<Entry> directory) {
+        Decision keep = new Decision(Kind.USE, chosen, subject, List.of(), "the id's company matches the note");
+        if (uninformative(chosen)) return keep;
+        List<List<String>> forms = subjectForms(subject);
+        Set<String> lacking = new TreeSet<>(), carried = new TreeSet<>();
+        for (List<String> form : forms) {
+            for (String w : form) {
+                if (!GROUP_SEPARATORS.contains(w)) continue;
+                if (labelCarries(chosen.label(), w)) carried.add(w); else lacking.add(w);
+            }
+        }
+        if (lacking.isEmpty()) return keep;
+
+        for (Entry other : usable) {
+            if (other == chosen) continue;
+            if (namesMoreCompletely(forms, other.label(), lacking, carried)) {
+                return new Decision(Kind.USE, other, subject, List.of(),
+                        "the note names " + other.label() + " more completely than " + chosen.label());
+            }
+        }
+        Set<String> own = new TreeSet<>();
+        for (Entry c : candidates) own.add(c.symbol());
+        Set<String> others = new TreeSet<>();
+        if (directory != null) {
+            for (Entry d : directory) {
+                if (d.symbol() == null || own.contains(d.symbol()) || temporary(d)) continue;
+                if (namesMoreCompletely(forms, d.label(), lacking, carried)) others.add(d.symbol());
+            }
+        }
+        if (others.isEmpty()) return keep;
+        return new Decision(Kind.REFUSE_OTHER_COMPANY, null, subject, List.copyOf(others),
+                "the note is about " + subject + ", which the feed lists as " + String.join(", ", others)
+                        + "; " + chosen.label() + " (" + chosen.symbol() + ") shares its first name but not "
+                        + String.join(", ", lacking));
+    }
+
+    /**
+     * Every word of {@code label} is accounted for, in order, by words of one reading of the
+     * subject, the label carries at least one of the separating words the chosen label lacks, and
+     * it drops none the chosen label has: "Bajaj Finance" does not name "Bajaj Housing Finance" more
+     * completely than the truncated label "Bajaj Housing" does, it names a different company.
+     * A label word may be one subject word ("finance"), the start of one if the label was cut
+     * short ("Prudentia"), or several subject words run together, skipping ones the label left
+     * out ("ICICIAMC" from "ICICI Pru AMC").
+     */
+    static boolean namesMoreCompletely(List<List<String>> forms, String label, Set<String> lacking,
+                                       Set<String> carried) {
+        boolean carries = false;
+        for (String w : lacking) if (labelCarries(label, w)) carries = true;
+        if (!carries) return false;
+        for (String w : carried) if (!labelCarries(label, w)) return false;
+        List<String> lw = meaningful(label);
+        if (lw.isEmpty()) return false;
+        for (List<String> form : forms) {
+            List<String> sw = new ArrayList<>();
+            for (String w : form) if (!FILLER.contains(w)) sw.add(w);
+            if (consumedInOrder(lw, sw)) return true;
+        }
+        return false;
+    }
+
+    private static boolean consumedInOrder(List<String> labelWords, List<String> subjectWords) {
+        int si = 0;
+        for (int li = 0; li < labelWords.size(); li++) {
+            String l = labelWords.get(li);
+            boolean last = li == labelWords.size() - 1;
+            int next = consume(l, subjectWords, si, li == 0, last);
+            if (next < 0) return false;
+            si = next;
+        }
+        return true;
+    }
+
+    /**
+     * Index just past the subject words that make up {@code l}, or -1. The first label word must
+     * start at the first subject word: "Finance" alone is no company.
+     */
+    private static int consume(String l, List<String> sw, int from, boolean anchored, boolean last) {
+        for (int i = from; i < sw.size(); i++) {
+            if (anchored && i > 0) return -1;
+            String w = sw.get(i);
+            if (l.equals(w)) return i + 1;
+            // The label was cut short: "prudentia" from "prudential", only for its last word.
+            if (last && l.length() >= 3 && w.startsWith(l)) return i + 1;
+            // The subject abbreviates the label word: "pru" for "prudentia".
+            if (w.length() >= 3 && l.startsWith(w)) {
+                if (l.length() == w.length()) return i + 1;
+                // Several subject words run together: "iciciamc" = "icici" + "amc".
+                String rest = l.substring(w.length());
+                for (int j = i + 1; j < sw.size(); j++) {
+                    String v = sw.get(j);
+                    if (rest.equals(v) || (last && rest.length() >= 3 && v.startsWith(rest))) return j + 1;
+                    if (rest.startsWith(v) && v.length() >= 2) rest = rest.substring(v.length());
+                }
+                // "pru" abbreviating "prudentia", with nothing left to run together.
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    /** Does the label carry this word, whole or inside a squeezed label ("ICICIAMC")? */
+    static boolean labelCarries(String label, String word) {
+        if (label == null) return false;
+        for (String lw : foldedWords(label)) {
+            if (lw.equals(word)) return true;
+            if (word.length() >= 3 && lw.length() > word.length() && lw.endsWith(word)) return true;
+            if (lw.length() >= 4 && word.startsWith(lw)) return true;
+        }
+        return false;
+    }
+
+    /** The subject as written, plus each long form rewritten as the feed abbreviates it. */
+    static List<List<String>> subjectForms(String subject) {
+        List<List<String>> out = new ArrayList<>();
+        List<String> base = foldedWords(subject);
+        out.add(base);
+        for (Map.Entry<List<String>, List<List<String>>> e : LONG_FORMS.entrySet()) {
+            int at = indexOf(base, e.getKey());
+            if (at < 0) continue;
+            for (List<String> shortForm : e.getValue()) {
+                List<String> f = new ArrayList<>(base.subList(0, at));
+                f.addAll(shortForm);
+                f.addAll(base.subList(at + e.getKey().size(), base.size()));
+                out.add(f);
+            }
+        }
+        return out;
+    }
+
+    private static int indexOf(List<String> words, List<String> phrase) {
+        for (int i = 0; i + phrase.size() <= words.size(); i++) {
+            if (words.subList(i, i + phrase.size()).equals(phrase)) return i;
+        }
+        return -1;
+    }
+
+    private static List<String> meaningful(String s) {
+        List<String> out = new ArrayList<>();
+        for (String w : foldedWords(s)) if (!FILLER.contains(w)) out.add(w);
+        return out;
     }
 
     // ---- reading the note ------------------------------------------------------------------

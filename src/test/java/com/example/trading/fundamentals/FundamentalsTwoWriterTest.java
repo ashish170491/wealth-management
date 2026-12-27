@@ -57,7 +57,7 @@ class FundamentalsTwoWriterTest {
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         when(nse.fetchAnnualFinancials(anyString())).thenReturn(filing());
 
-        assertThat(new FundamentalsHistoryService(repo, nse).recordFromXbrl("NSE:ACME")).isTrue();
+        assertThat(new FundamentalsHistoryService(repo, mock(AnnualFundamentalsRevisionRepository.class), nse).recordFromXbrl("NSE:ACME")).isTrue();
 
         // Reported by the filing -> the filing wins.
         assertThat(row.getSales()).isEqualTo(1500.0);
@@ -89,7 +89,7 @@ class FundamentalsTwoWriterTest {
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         when(nse.fetchAnnualFinancials(anyString())).thenReturn(bs);
 
-        new FundamentalsHistoryService(repo, nse).recordFromXbrl("NSE:ACME");
+        new FundamentalsHistoryService(repo, mock(AnnualFundamentalsRevisionRepository.class), nse).recordFromXbrl("NSE:ACME");
 
         assertThat(row.getReceivables()).isEqualTo(300.0);
         assertThat(row.getShareCount()).isEqualTo(52.0);
@@ -140,6 +140,6 @@ class FundamentalsTwoWriterTest {
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         when(nse.fetchAnnualFinancials(anyString())).thenReturn(filing());
 
-        assertThat(new FundamentalsHistoryService(repo, nse).recordFromXbrl("NSE:ACME")).isTrue();
+        assertThat(new FundamentalsHistoryService(repo, mock(AnnualFundamentalsRevisionRepository.class), nse).recordFromXbrl("NSE:ACME")).isTrue();
     }
 }

@@ -145,15 +145,16 @@ public class LensBacktestService {
     /**
      * Lenders, read the way the §43 surface reads them ({@code LongHorizonRecordService}):
      * {@code capexVerdict = NA_FINANCIAL} on the latest complete screening run, the marker that
-     * actually fires (Gotcha 88).
+     * actually fires (Gotcha 88), through the one shared row test (B-179). The run is the newest
+     * complete one, so every symbol is judged on its newest row, as the §43 panel judges it.
      */
     private Set<String> lenders() {
         Set<String> out = new HashSet<>();
-        for (LocalDate d : scoreRepository.findScreeningDates()) {
+        for (LocalDate d : com.example.trading.multibagger.ScreeningRuns.datesFromLatestComplete(scoreRepository)) {
             List<MultibaggerScoreEntity> rows = scoreRepository.findByScreeningDateOrderByCompositeScoreDesc(d);
             if (rows.size() < MIN_ROWS_FOR_A_RUN) continue;
             for (MultibaggerScoreEntity r : rows) {
-                if ("NA_FINANCIAL".equals(r.getCapexVerdict())) out.add(r.getSymbol());
+                if (com.example.trading.ai.NseDataService.isLenderRow(r)) out.add(r.getSymbol());
             }
             break;
         }

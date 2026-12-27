@@ -46,7 +46,8 @@ public class WatchlistEntity {
     private Double ema200;
     private Double rsi14;
     private Double atr14;
-    private Double vwap;
+    // vwap removed (B-062): never computed, never read. The column stays in the table, orphaned,
+    // like the retired ML columns; ddl-auto never drops it and nothing writes it.
 
     // Trend analysis
     private String trendDirection;      // BULLISH, BEARISH, SIDEWAYS
@@ -70,7 +71,7 @@ public class WatchlistEntity {
     private Double suggestedStopLoss;   // Stop loss level (2x ATR below entry)
     private Double suggestedTarget1;    // Target 1 (2x ATR above entry)
     private Double suggestedTarget2;    // Target 2 (4x ATR above entry)
-    private Double riskRewardRatio;     // Reward / Risk
+    private Double riskRewardRatio;     // No longer written (B-061): it was a constant 1.0. Kept so old rows read back.
 
     // Support/Resistance levels
     private Double nearestSupport;

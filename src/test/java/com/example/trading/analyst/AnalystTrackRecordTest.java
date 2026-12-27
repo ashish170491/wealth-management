@@ -210,4 +210,40 @@ class AnalystTrackRecordTest {
                 .findFirst()
                 .orElseThrow();
     }
+
+    @Test
+    @DisplayName("B-207: a duplicate filed under the wrong company is in no count at all, not merely out of the hit rate")
+    void duplicateIsInNoCount() {
+        List<AnalystTargetEntity> rows = List.of(
+                target("Emkay", "REACHED"), target("Emkay", "REACHED"), target("Emkay", "REACHED"),
+                target("Emkay", "MISSED"), target("Emkay", "MISSED"), target("Emkay", "PENDING"),
+                target("Emkay", "DUPLICATE"));
+
+        AnalystTrackRecord.HouseRecord r = house(rows, "Emkay");
+
+        assertThat(r.total()).isEqualTo(6);
+        assertThat(r.pending()).isEqualTo(1);
+        assertThat(r.resolved()).isEqualTo(5);
+        assertThat(r.hitRatePercent()).isEqualTo(60.0);
+        // A house whose only row is a duplicate gets no row on the scoreboard.
+        assertThat(AnalystTrackRecord.compute(List.of(target("Ghost", "DUPLICATE")), FLOOR)
+                .stream().map(AnalystTrackRecord.HouseRecord::brokerage)).doesNotContain("Ghost");
+    }
+
+    @Test
+    @DisplayName("B-207: a duplicate is counted in neither the stock's coverage nor the scoreboard's coverage block")
+    void duplicateIsInNoCoverage() {
+        AnalystTargetEntity dup = target("Emkay", "DUPLICATE");
+        dup.setPriceAtCall(null);
+        AnalystTargetViewService.Coverage c = AnalystTargetViewService.coverage(List.of(dup), "NSE:X");
+        assertThat(c.targetsEver()).isZero();
+        assertThat(c.housesEver()).isZero();
+        assertThat(c.openTargets()).isZero();
+
+        java.util.Map<String, Object> block = new AnalystTargetViewService(null, null, null, null, null)
+                .coverage(List.of(dup, target("Nomura", "PENDING")));
+        assertThat(block.get("targets")).isEqualTo(1);
+        assertThat(block.get("stillRunning")).isEqualTo(1);
+        assertThat(block.get("brokerages")).isEqualTo(1);
+    }
 }

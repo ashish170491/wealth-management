@@ -355,7 +355,9 @@ export function scoreBar(score, { width = 64 } = {}) {
 }
 
 export function alert({ severity = 'info', title, message, meta }) {
-  const cls = { URGENT: 'urgent', CRITICAL: 'urgent', HIGH: 'urgent', WARNING: 'warning', MEDIUM: 'warning', INFO: 'info', OPPORTUNITY: 'success' }[String(severity).toUpperCase()] || 'info';
+  // RED / YELLOW are the risk module's grades (SPEC 7). Without them a RED stock or sector
+  // breach drew as a blue note on My Portfolio's risk card (B-121).
+  const cls = { URGENT: 'urgent', CRITICAL: 'urgent', HIGH: 'urgent', RED: 'urgent', WARNING: 'warning', MEDIUM: 'warning', YELLOW: 'warning', INFO: 'info', OPPORTUNITY: 'success' }[String(severity).toUpperCase()] || 'info';
   return el('div.alert.' + cls, {},
     title ? el('div.alert-title', {}, title) : null,
     message ? el('div', {}, message) : null,

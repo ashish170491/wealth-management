@@ -24,15 +24,24 @@ REM has listened on 8080 for 20 minutes, and a second copy exits at once.
 start "Intraday keep-awake" /B powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0scripts\keep-awake.ps1" > nul 2>&1
 >> "%LOG%" echo [Step 0] Keep-awake helper launched at %TIME% (B-173).
 
+REM The old app is stopped BEFORE the build (B-114). `mvn clean` deletes target\classes, which is
+REM what a running app loads its classes from; cleaning first broke a live app on 6 Nov 2026
+REM (B-174's hazard). The cost: a build that fails leaves no app running, and says so in this log.
+call :freeport >> "%LOG%" 2>&1
 call :build >> "%LOG%" 2>&1
 if errorlevel 1 exit /b 1
-call :freeport >> "%LOG%" 2>&1
 
 REM Step 3 deliberately runs outside any redirect of ours. The JVM's own console goes to nul
 REM as before; logback initialises early enough that a boot failure still reaches
 REM logs\trading-app.log.
 start "Intraday Trading App" /B mvn spring-boot:run > nul 2>&1
 >> "%LOG%" echo [Step 3] Launch issued at %TIME%. App log: logs\trading-app.log
+
+REM Step 4: did it come up? A short-lived PowerShell in its own redirect (it exits, so it holds
+REM the log only while it runs). Waits up to 5 minutes for the app JVM to listen on 8080 and logs
+REM its PID, or an ERROR line, so a failed boot names itself here (B-114).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\app-process.ps1" -Action WaitListen -WaitSeconds 300 >> "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :build
@@ -52,12 +61,24 @@ echo [Config] Credentials location: %SPRING_CONFIG_ADDITIONAL_LOCATION%
 echo [Config] JAVA_HOME=%JAVA_HOME%
 echo.
 
-echo [Step 1] Cleaning and compiling the project...
+REM A failed build is retried twice (B-114). The only `mvn clean` failure captured was a file lock
+REM under target\ that cleared in 32 s. The wait uses ping because `timeout` errors when there is
+REM no console, which is how Task Scheduler runs this script.
+set /a ATTEMPT=1
+:build_try
+echo [Step 1] Cleaning and compiling the project (attempt %ATTEMPT% of 3) at %TIME%...
 call mvn clean compile
-if %ERRORLEVEL% neq 0 (
-    echo [ERROR] Build failed with exit code %ERRORLEVEL%. Aborting.
+if not errorlevel 1 goto build_ok
+echo [WARN] Build attempt %ATTEMPT% failed.
+if %ATTEMPT% geq 3 (
+    echo [ERROR] Build failed 3 times. Aborting: no app is running now.
     exit /b 1
 )
+set /a ATTEMPT+=1
+echo [Step 1] Waiting 15 s before retrying...
+ping -n 16 127.0.0.1 >nul
+goto build_try
+:build_ok
 echo [Step 1] Build successful.
 exit /b 0
 
@@ -68,8 +89,10 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8080 " ^| findstr "LISTENIN
     echo Found process %%a on port 8080. Stopping it...
     taskkill /PID %%a /F
 )
-REM The Maven launcher and its cmd wrapper outlive the app they started and hold the
-REM project's target\ directory. Leaving them behind is how a later `mvn clean` fails.
-powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='cmd.exe' OR Name='java.exe'\" | Where-Object { $_.CommandLine -like '*spring-boot:run*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; Write-Output ('Stopped leftover launcher PID ' + $_.ProcessId) } catch {} }"
+REM Also stop the app JVM when it is alive but NOT listening (booting, hung, failed to bind),
+REM and the Maven launcher and its cmd wrapper, which outlive the app they started and hold the
+REM project's target\ directory. The helper is shared with stop-app.bat so the two scripts
+REM recognise the app the same way, and it logs each PID with its start time (B-114).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\app-process.ps1" -Action Stop
 echo [Step 2] Port 8080 is free.
 exit /b 0

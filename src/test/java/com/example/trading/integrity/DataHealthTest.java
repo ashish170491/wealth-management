@@ -233,9 +233,14 @@ class DataHealthTest {
         // The seventh, added 2026-09-20 with SPEC 52: fundNav. Verified as this comment instructs -
         // MutualFundNavScheduler carries cron = "0 30 12 * * MON-FRI" as a literal with no property
         // behind it, so 12:30 here is the real schedule and not a time copied out of a source file.
+        // The eighth and ninth, added with B-052: insiderDisclosures and dynamicUniverse. Verified
+        // as this comment instructs - InsiderCaptureScheduler carries cron = "0 45 14 * * MON-FRI"
+        // and MultibaggerScheduler.weeklyFullScreening cron = "0 0 8 * * SAT", both literals with
+        // no property behind them. The funnel's spec names 09:00, whose 90-minute grace ends with the Saturday window,
+        // because the coarse scan runs inside that screening and is final only once it closes.
         long hardCoded = DataHealth.SCHEDULE.values().stream()
                 .filter(sp -> sp.cronProperty() == null).count();
-        assertThat(hardCoded).isEqualTo(7);
+        assertThat(hardCoded).isEqualTo(9);
     }
 
     @Test

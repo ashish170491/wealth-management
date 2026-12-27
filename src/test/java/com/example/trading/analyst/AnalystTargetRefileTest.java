@@ -157,4 +157,80 @@ class AnalystTargetRefileTest {
         assertThat(t.getStatus()).isEqualTo("UNPRICED");
         assertThat(t.getBrokerStatedPrice()).isNull();
     }
+
+    /** #7072 and #7143 as they stand: one Emkay note, filed under both companies (B-207). */
+    private static AnalystTargetEntity emkayAmc(long id, String symbol, String scid, double priceAtCall) {
+        AnalystTargetEntity t = AnalystTargetEntity.builder()
+                .symbol(symbol).brokerage("Emkay").status("PENDING").rating("BUY")
+                .targetPrice(3800.0).issuedOn(LocalDate.of(2026, 10, 13)).horizonDays(365)
+                .resolvesOn(LocalDate.of(2027, 10, 13)).matchedOn("scid:" + scid).headlineId(14050738L)
+                .headline("Buy ICICI Pru AMC; target of Rs 3800: Emkay Global Financial")
+                .sourceUrl("https://images.moneycontrol.com/static-mcnews/2026/10/20261013052412_ICICI-Pru-AMC-1310026-emkay.pdf")
+                .priceAtCall(priceAtCall).brokerStatedPrice(458.35).upsidePctAtCall(726.1).direction("UP")
+                .dedupKey(symbol + "|Emkay|3800|2026-10-13").build();
+        t.setId(id);
+        return t;
+    }
+
+    @Test
+    @DisplayName("B-207: #7072 is the same note as #7143 on ICICIAMC, so it is closed as a duplicate - not a 409")
+    void sameNoteIsClosedAsDuplicate() {
+        AnalystTargetEntity wrong = emkayAmc(7072L, "NSE:ICICIPRULI", "IPL01", 460.0);
+        AnalystTargetEntity right = emkayAmc(7143L, "NSE:ICICIAMC", "IPA02", 2938.5);
+        when(repository.findById(7072L)).thenReturn(Optional.of(wrong));
+        when(repository.findByDedupKey("NSE:ICICIAMC|Emkay|3800|2026-10-13")).thenReturn(Optional.of(right));
+
+        Result r = service.refile(7072L, "NSE:ICICIAMC");
+
+        assertThat(r.outcome().name()).isEqualTo("CLOSED_AS_DUPLICATE");
+        assertThat(r.message()).contains("#7143");
+        assertThat(wrong.getStatus()).isEqualTo("DUPLICATE");
+        // Kept as filed, with nothing measured against the wrong company left on it.
+        assertThat(wrong.getSymbol()).isEqualTo("NSE:ICICIPRULI");
+        assertThat(wrong.getDedupKey()).isEqualTo("NSE:ICICIPRULI|Emkay|3800|2026-10-13");
+        assertThat(wrong.getPriceAtCall()).isNull();
+        assertThat(wrong.getUpsidePctAtCall()).isNull();
+        assertThat(wrong.getBrokerStatedPrice()).isNull();
+        assertThat(wrong.getMatchedOn()).isEqualTo("scid:IPL01 duplicate of #7143 on NSE:ICICIAMC (B-207)");
+        // The right row is not touched.
+        assertThat(right.getStatus()).isEqualTo("PENDING");
+        assertThat(right.getPriceAtCall()).isEqualTo(2938.5);
+        verify(repository).save(wrong);
+        verify(repository, never()).save(right);
+    }
+
+    @Test
+    @DisplayName("B-207: a twin from a different note (another headline, another PDF) is still refused")
+    void differentNoteIsStillRefused() {
+        AnalystTargetEntity wrong = emkayAmc(7072L, "NSE:ICICIPRULI", "IPL01", 460.0);
+        AnalystTargetEntity other = emkayAmc(7143L, "NSE:ICICIAMC", "IPA02", 2938.5);
+        other.setHeadlineId(99L);
+        other.setSourceUrl("https://images.moneycontrol.com/static-mcnews/2026/10/another-note.pdf");
+        when(repository.findById(7072L)).thenReturn(Optional.of(wrong));
+        when(repository.findByDedupKey("NSE:ICICIAMC|Emkay|3800|2026-10-13")).thenReturn(Optional.of(other));
+
+        Result r = service.refile(7072L, "NSE:ICICIAMC");
+
+        assertThat(r.outcome()).isEqualTo(Outcome.ALREADY_ON_FILE);
+        assertThat(wrong.getStatus()).isEqualTo("PENDING");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("B-207: same note means same house, target and date as well as the same headline or PDF")
+    void sameNoteNeedsEveryField() {
+        AnalystTargetEntity a = emkayAmc(1L, "NSE:ICICIPRULI", "IPL01", 460.0);
+        AnalystTargetEntity b = emkayAmc(2L, "NSE:ICICIAMC", "IPA02", 2938.5);
+        assertThat(AnalystTargetRefileService.sameNote(a, b)).isTrue();
+        b.setHeadlineId(null);
+        assertThat(AnalystTargetRefileService.sameNote(a, b)).isTrue();   // the PDF still matches
+        b.setSourceUrl(null);
+        assertThat(AnalystTargetRefileService.sameNote(a, b)).isFalse();
+        AnalystTargetEntity c = emkayAmc(3L, "NSE:ICICIAMC", "IPA02", 2938.5);
+        c.setBrokerage("Motilal Oswal");
+        assertThat(AnalystTargetRefileService.sameNote(a, c)).isFalse();
+        AnalystTargetEntity d = emkayAmc(4L, "NSE:ICICIAMC", "IPA02", 2938.5);
+        d.setStatus("DUPLICATE");
+        assertThat(AnalystTargetRefileService.sameNote(a, d)).isFalse();
+    }
 }

@@ -344,6 +344,9 @@ public class AnalystTargetCaptureService {
         Map<String, List<AnalystTargetEntity>> byHouse = new HashMap<>();
         for (AnalystTargetEntity row : repository.findAll()) {
             if (row.getSymbol() == null || row.getBrokerage() == null || row.getIssuedOn() == null) continue;
+            // A duplicate filed under the wrong company is no call by this house on this stock, so
+            // it must never mark a genuine one as revised (B-207).
+            if (!AnalystTargetStatus.counts(row.getStatus())) continue;
             byHouse.computeIfAbsent(row.getSymbol() + "|" + row.getBrokerage(), k -> new ArrayList<>()).add(row);
         }
 

@@ -299,7 +299,9 @@ public class ThemeService {
     private Map<String, MultibaggerScoreEntity> latestRunBySymbol() {
         Map<String, MultibaggerScoreEntity> out = new LinkedHashMap<>();
         try {
-            List<LocalDate> dates = multibaggerScoreRepository.findScreeningDates();
+            // From the latest COMPLETE run (B-180), never a newer single-stock date.
+            List<LocalDate> dates = com.example.trading.multibagger.ScreeningRuns
+                    .datesFromLatestComplete(multibaggerScoreRepository);
             for (LocalDate date : dates.stream().limit(10).toList()) {
                 List<MultibaggerScoreEntity> rows =
                         multibaggerScoreRepository.findByScreeningDateOrderByCompositeScoreDesc(date);

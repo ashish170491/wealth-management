@@ -46,6 +46,7 @@ public class SchemaMigrationRunner {
         dropObsoleteNotNullConstraints();
         normalizeRecommendationSymbols();
         backfillOutcomeDaysElapsed();
+        fillEstimatedAnnualAvailability();
     }
 
     /**
@@ -214,7 +215,11 @@ public class SchemaMigrationRunner {
             new String[]{"mf_scheme", "structure"},
             new String[]{"mf_scheme", "plan"},
             new String[]{"mf_scheme", "nav_option"},
-            new String[]{"mf_holding", "scheme_resolved_from"}
+            new String[]{"mf_holding", "scheme_resolved_from"},
+            // A plain String column today, so Hibernate writes no check on it and this finds none.
+            // Listed anyway because B-207 added DUPLICATE to AnalystTargetStatus: if the column is
+            // ever mapped as an enum, a constraint from that day must not reject the new value.
+            new String[]{"analyst_targets", "status"}
     );
 
     /**
@@ -426,6 +431,44 @@ public class SchemaMigrationRunner {
         } catch (Exception e) {
             log.error("Schema migration: days_elapsed backfill failed: {}. Accuracy metrics will "
                     + "exclude every un-backfilled row — rerun before trusting IC.", e.getMessage());
+        }
+    }
+
+    /**
+     * The conservative "publicly available from" estimate, as {@code FundamentalsHistoryService}
+     * writes it: 31 March of the financial year plus the filing lag, flagged as estimated.
+     */
+    static final String FILL_ANNUAL_AVAILABILITY_SQL =
+            "UPDATE annual_fundamentals SET available_from = (make_date(fiscal_year, 3, 31) + interval '"
+                    + com.example.trading.fundamentals.FundamentalsHistoryService.ESTIMATED_FILING_LAG_MONTHS
+                    + " months')::date, available_from_estimated = true "
+                    + "WHERE available_from IS NULL AND fiscal_year IS NOT NULL AND source = 'XBRL'";
+
+    /**
+     * Give every annual row with no availability date the deterministic estimate (B-177).
+     *
+     * <p>96 rows (69 of them FY2026) were written before {@code available_from} existed and
+     * have not been re-written since, so the point-in-time readers - the §58 lens back-test
+     * first - treat those years as never public. The estimate needs no fetch and is the same one
+     * the writer stores when a filing carries no broadcast date. Only rows with a null date are
+     * touched, so a filed date is never replaced and a second boot changes nothing.
+     */
+    void fillEstimatedAnnualAvailability() {
+        try {
+            Integer pending = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM annual_fundamentals "
+                            + "WHERE available_from IS NULL AND fiscal_year IS NOT NULL AND source = 'XBRL'",
+                    Integer.class);
+            if (pending == null || pending == 0) {
+                return;
+            }
+            int updated = jdbc.update(FILL_ANNUAL_AVAILABILITY_SQL);
+            log.warn("Schema migration: estimated available_from on {} of {} annual_fundamentals "
+                    + "row(s) (31 March + {} months, flagged estimated; B-177).", updated, pending,
+                    com.example.trading.fundamentals.FundamentalsHistoryService.ESTIMATED_FILING_LAG_MONTHS);
+        } catch (Exception e) {
+            log.error("Schema migration: annual availability fill failed: {}. Those years stay "
+                    + "unavailable to point-in-time reads until it succeeds.", e.getMessage());
         }
     }
 

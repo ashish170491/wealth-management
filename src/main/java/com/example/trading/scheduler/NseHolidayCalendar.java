@@ -57,6 +57,11 @@ public final class NseHolidayCalendar {
         return Optional.ofNullable(DEFAULT.holidays().get(date));
     }
 
+    /** Every listed holiday, weekends included because NSE lists them. Read-only. */
+    public static Set<LocalDate> holidays() {
+        return DEFAULT.holidays().keySet();
+    }
+
     /** The years the file says it covers. A year missing here means "unknown", never "no holidays". */
     public static Set<Integer> coveredYears() {
         return DEFAULT.coveredYears();

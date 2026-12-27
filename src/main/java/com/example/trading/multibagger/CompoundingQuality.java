@@ -159,7 +159,7 @@ public final class CompoundingQuality {
         // Banks and NBFCs file under a different taxonomy: capex does not apply to them, and that
         // marker is the reliable discriminator (Gotcha 88 — capitalEfficiencyVerdict is NOT: it
         // grades a bank SOLID on ROE/ROA and its own NA marker never fires).
-        boolean financial = "NA_FINANCIAL".equals(in.capexVerdict());
+        boolean financial = com.example.trading.ai.NseDataService.isLenderRow(in.capexVerdict());
 
         List<Gate> gates = new ArrayList<>(5);
         gates.add(capitalReturnGate(in, financial));

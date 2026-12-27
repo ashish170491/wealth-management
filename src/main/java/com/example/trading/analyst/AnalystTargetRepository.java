@@ -57,7 +57,7 @@ public interface AnalystTargetRepository extends JpaRepository<AnalystTargetEnti
 
     /** Distinct symbols carrying a live target, for the §38.2 coverage row. */
     @Query("SELECT DISTINCT t.symbol FROM AnalystTargetEntity t WHERE t.status IN ('PENDING', 'UNPRICED') "
-            + "OR t.issuedOn >= :since")
+            + "OR (t.issuedOn >= :since AND t.status <> 'DUPLICATE')")
     List<String> findSymbolsWithRecentTarget(@Param("since") LocalDate since);
 
     /** Everything resolved or resolvable, for the track record. */
