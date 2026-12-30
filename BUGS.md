@@ -239,6 +239,32 @@ and renaming it over the original is the version of this that cannot lose data.
 
 ## In Progress
 
+### B-218 - A failed Kite login stopped most jobs for three days while the login job recorded success  `[P1]`  `IN_PROGRESS 2026-12-30`
+
+- **Symptom:** from 28 to 30 Dec 2026 Kite answered every login with `Invalid api_key` (the Kite Connect app's subscription had lapsed). The 09:45 "Kite login recovery" job read SUCCEEDED all three days. Every job needing the broker ran anyway and logged one error per stock: 135 per discovery scan, 1,139 and 1,400 in the two outcome runs, 56 error runs in all. The only hint reaching the investor was a morning-briefing list of five stale sources, with no cause.
+- **Root cause:** `TokenManagementService.refreshAccessToken` subscribes to the login and returns, so the scheduled job ended before the login did and its failure was logged on a reactor thread the jobs page does not count. No job checked for a session before calling Kite; only the Saturday screening did (B-032). `KiteAuthService` dropped Kite's message from the exception, so even the log's final line read "Retries exhausted: 3/3".
+- **Blast radius:** every Kite-fed input for three trading days: prices, holdings, holdings analysis, watchlist, screening scores, quarterly results, pick outcomes (outcomes have a 7-day grace window, B-028, so a longer outage loses measurements), today's tax-lot capture (Kite `/trades` is today-only; a sale on 28/29 Dec was never recorded). The 15:18 report sent stale-price emails and wrote stale history snapshots (B-221).
+- **Fix:** (1) `TokenManagementService.sessionProblem()` returns null with a usable token; otherwise it logs in (subject to the 5-minute B-171 cooldown), waits up to 2 minutes and returns a reason carrying Kite's own message. The login flag is now atomic, since jobs on one cron minute can each ask. (2) Seven Kite-only jobs skip through `JobRunContext.skipWhen(tokens.sessionProblem())` after their window and config guards: holdings sync, price refresh, analysis and report; discovery; watchlist; daily screening; target-hit scan; outcome measurement; tax-lot capture (whose skip line names the tradebook import). The Saturday screening uses the same check, so a failed 07:50 login gets one more try. Partly-Kite jobs keep their other work: analyst measurement is skipped with a WARN after the two captures; the IPO capture's price and candle helpers return "not measured" without calling Kite; `RecommendationTracker`'s Nifty fetch returns null without a session (14 errors per macro read). (3) The 09:45 job (`runLoginNow`) waits for the result and logs the failure on its own thread, and it now has a Re-run button (`@JobRerun`; removed from `NOT_RERUNNABLE`; `JobRerunPolicy.isKiteLogin` exempts it from the session and 14:00 refusals). (4) `DataHealth.brokerSession` adds a "Kite login" check (PROBLEM with Kite's reason, WATCH with no session and no failure, OK); `OutageNotice` lists it first in the morning briefing. (5) `KiteAuthService.kiteMessage` carries Kite's message into the exception. Same pass: the weekly accuracy email's label now says it touches Kite (it fetches candles for the dimension IC), and `WatchlistAnalysisService` no longer logs a rethrown failure as a second ERROR.
+- **Files:** [TokenManagementService.java](src/main/java/com/example/trading/broker/kite/TokenManagementService.java), [KiteAuthService.java](src/main/java/com/example/trading/broker/kite/KiteAuthService.java), [JobRunContext.java](src/main/java/com/example/trading/jobs/JobRunContext.java), [JobRerunPolicy.java](src/main/java/com/example/trading/jobs/JobRerunPolicy.java), [JobLabels.java](src/main/java/com/example/trading/jobs/JobLabels.java), [DataHealth.java](src/main/java/com/example/trading/integrity/DataHealth.java), [OutageNotice.java](src/main/java/com/example/trading/integrity/OutageNotice.java), [DashboardService.java](src/main/java/com/example/trading/dashboard/DashboardService.java), the seven schedulers, [AnalystTargetScheduler.java](src/main/java/com/example/trading/analyst/AnalystTargetScheduler.java), [IpoTrackingService.java](src/main/java/com/example/trading/universe/ipo/IpoTrackingService.java), [RecommendationTracker.java](src/main/java/com/example/trading/intelligence/recommendation/RecommendationTracker.java), [WatchlistAnalysisService.java](src/main/java/com/example/trading/watchlist/WatchlistAnalysisService.java).
+- **Tested:** `KiteSessionGuardTest` (7: a live token needs no login; Kite's refusal reaches the reason; a later job logs in once the cause is fixed; jobs inside five minutes do not each log in; success clears the failure; the login job waits for its answer; Kite's message is parsed), `HoldingsSchedulerSessionGuardTest` (4: the report sends nothing and writes no snapshot without a session; the window guard answers first and attempts no login), `BrokerSessionHealthTest` (4), a `JobRerunPolicyTest` case, and `MultibaggerSchedulerTokenGuardTest` updated. Full suite 1,846 passing, run in a copy of the project during market hours.
+- **Left to verify:** the no-session path live. It needs a real login failure; the next one should show one SKIPPED row per Kite job naming Kite's reason, a "Kite login" PROBLEM on the Data health screen, and that line first in the briefing.
+
+### B-219 - A mail send tried once, so a ten-minute network drop lost the morning briefing  `[P2]`  `IN_PROGRESS 2026-12-30`
+
+- **Symptom:** on 22 Dec 2026 the laptop had no network from 09:20 to about 09:31. The 09:30 briefing and the portfolio snapshot email failed with `Couldn't connect to host smtp.gmail.com, 587` and were never sent.
+- **Root cause:** all three send paths (`EmailNotificationService`, `HoldingsReportService`, `WatchlistReportService`) call `JavaMailSender.send` once.
+- **Blast radius:** any email whose send falls inside a network drop: that day's briefing, holdings report or alert is simply missing.
+- **Fix:** [RetryingMailSender.java](src/main/java/com/example/trading/notification/RetryingMailSender.java) wraps the one `JavaMailSender` bean (a `BeanPostProcessor`), so every sender gets it. A failure to connect (`MailConnectException`, unknown host, refused, no route) is retried after 30 s, 90 s and 3 min; anything else, including a timeout mid-send that may already have delivered, is passed back at once. About five minutes in all, to stay clear of the 15:18-15:28 jobs (B-014).
+- **Tested:** `RetryingMailSenderTest` (5: the 22 Dec failure is retried and sent; gives up after four attempts; a refused login and a mid-send timeout are not retried).
+- **Left to verify:** a real send that succeeds on a retry (logged as "Mail sent on attempt N").
+
+### B-220 - The daily AMFI NAV download had no retry  `[P3]`  `IN_PROGRESS 2026-12-30`
+
+- **Symptom:** on 23 Dec 2026 the 12:30 pull timed out after 90 s and the day's fund NAVs were not updated.
+- **Fix:** `AmfiNavClient.fetchNavAll` retries a transport failure once after 60 s; an empty or malformed body still fails at once ([AmfiNavClient.java](src/main/java/com/example/trading/funds/amfi/AmfiNavClient.java)).
+- **Left to verify:** a pull that succeeds on its retry.
+
+
 ### B-204 - The app ran every job on an NSE trading holiday  `[P2]`  `IN_PROGRESS 2026-12-25`
 
 - **Symptom:** on 25 December 2026 (Christmas, an NSE holiday) the 09:00 Windows task started the app and every job was set to run as on a trading day. The app was stopped by hand at 09:44; otherwise the 14:00 screening would have written a screening dated the holiday on 24 December's prices, recorded every pick a second time under the holiday's date, and sent the usual emails.
@@ -327,6 +353,14 @@ and renaming it over the original is the version of this that cannot lose data.
 ---
 
 ## Resolved Bugs
+
+### B-221 - The 28 and 29 Dec 2026 holdings-history snapshots were written from 24/25 Dec prices  `[P3]`  `RESOLVED 2026-12-30`
+
+- **Symptom:** `holdings_history` held 25 rows for each of 28 and 29 Dec with identical prices and the same total (Rs 2,28,072), so the equity curve showed two flat days and put three days' move on 30 Dec.
+- **Root cause:** with no Kite session (B-218) the 15:18 report's sync failed and the day's snapshot was recorded anyway from the last stored prices.
+- **Blast radius:** the portfolio equity curve, per-stock sparklines and the daily chain of the time-weighted return (SPEC §46). No total or tax figure.
+- **Fix:** recurrence is stopped by the B-218 session guard on the 15:18 report. The 50 rows were removed on the investor's instruction (2026-12-30, 16:00, after the close): moved in one transaction into `archive_b221_holdings_history` with a row-count check, the same pattern as B-193/B-198. Undo: `INSERT INTO holdings_history SELECT * FROM archive_b221_holdings_history ON CONFLICT DO NOTHING;`
+- **Verified:** after the move `holdings_history` holds 25 rows on 24 Dec and 24 on 30 Dec and none between; the archive holds 50. The dashboard could not be checked the same evening (the app had stopped at 15:45); check the Overview equity curve on the next run.
 
 ### B-109 - A company name that contains another company's name resolved to the wrong ticker  `[P2]`  `RESOLVED 2026-12-27`
 

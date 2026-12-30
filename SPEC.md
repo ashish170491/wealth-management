@@ -857,7 +857,7 @@ Every job below carries `zone = "Asia/Kolkata"` and, unless the Guard column say
 | 09:20 MON-FRI | Holdings sync from broker | `HoldingsScheduler.syncHoldingsFromBroker` | market |
 | 09:30 MON-FRI | Morning briefing | `MorningBriefingService.scheduledMorningBriefing` | market |
 | 09:30 MON-FRI | Portfolio daily snapshot | `PortfolioReportScheduler.dailySnapshot` | market |
-| 09:45 MON-FRI | Kite token refresh (recovery for the startup login) | `TokenManagementService.dailyTokenRefresh` | **none** — in-window; guarding it would defeat its purpose |
+| 09:45 MON-FRI | Kite token refresh (recovery for the startup login; waits for the result and reports a failure, §56.10) | `TokenManagementService.dailyTokenRefresh` | **none** — in-window; guarding it would defeat its purpose |
 | 09:45 MON-FRI | FII/DII fetch | `FiiDiiScheduler.fetchFiiDiiData` | market |
 | 10:00 MON-FRI | FII/DII report email | `FiiDiiScheduler.sendFiiDiiReport` | market |
 | 10:00 MON-FRI | Quantitative discovery scan (still runs and records picks; emails only when `trading.discovery.actionable`, B-201) | `QuantitativeDiscoveryScheduler.dailyDiscoveryScan` | market |
@@ -6997,15 +6997,42 @@ mid-run deadline tests (the insider and IPO captures make one), and after the cl
 "closed" while the run does its full work.
 
 **Not re-runnable, with the reason printed on the page:**
-- the 09:45 Kite login recovery: the login is retried automatically on a rejected call (B-171) and
-  at every start, and it runs in the background, so a button could not report whether it worked;
 - the two Saturday jobs: Gotcha 28's carve-out, and the weekly screening takes over half an hour.
+
+The 09:45 Kite login recovery was on this list until 2026-12-30, because it started the login in the
+background and could not report whether it worked. Since B-218 it waits for the answer, so it has a
+button, and neither the 14:00 crunch nor a missing session refuses it: it is a handful of requests,
+and it is what every other broker job is waiting on.
 
 Two behaviour changes in the extracted methods, both to the after-close case only: the holdings
 report records the daily snapshot when the hour is **15 or later** (was exactly 15), and the
 watchlist job already wrote its snapshot from hour 15. Both writes are idempotent per symbol and
 date. Inside market hours the cron fires at the same times as before, so scheduled behaviour is
 unchanged.
+
+### 56.10 No broker session (2026-12-30, B-218)
+
+From 28 to 30 Dec 2026 Kite refused the app's API key. The login job recorded a success, every job
+needing the broker ran on a dead session and logged one error per stock (up to 1,400 in a run), and
+the only sign reaching the investor was a list of stale tables with no cause. Three rules replace that:
+
+1. **A job that needs the broker asks first.** `TokenManagementService.sessionProblem()` returns null
+   with a usable token. Without one it logs in, unless a login started in the last 5 minutes (the
+   B-171 cooldown), waits up to 2 minutes, and otherwise returns a reason carrying Kite's own message.
+   A Kite-only job then records **SKIPPED** with that reason (WATCH on the jobs page), not an error per
+   stock. Because each job tries the login itself, fixing the cause (renewing the Kite app) needs no
+   restart. Jobs guarded: holdings sync, price refresh, analysis and the 15:18 report; discovery;
+   watchlist; the daily and Saturday screenings; the target-hit scan; outcome measurement; tax-lot
+   capture. A job that only partly needs the broker does the rest: the analyst captures run and only
+   the measurement waits; the IPO capture's NSE work runs and its prices read "not measured".
+2. **The login job reports the login.** The 09:45 job waits for the result, logs a failure on its own
+   thread (so the run is COMPLETED_WITH_ERRORS, naming Kite's reason), and can be re-run (§56.9).
+3. **The cause is named where the investor looks.** Data health carries a "Kite login" check
+   (PROBLEM with Kite's reason when the last login failed and there is no session), and the morning
+   briefing's data warning lists it first, ahead of the stale sources it caused.
+
+A new job that calls Kite for all its work adds the guard after its window and config checks:
+`if (JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return;`.
 
 ---
 

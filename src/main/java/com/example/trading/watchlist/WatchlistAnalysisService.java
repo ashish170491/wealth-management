@@ -129,7 +129,9 @@ public class WatchlistAnalysisService {
             return new AnalysisOutcome(saved, history == null ? List.of() : history);
 
         } catch (Exception e) {
-            log.error("Error analyzing {}: {}", symbol, e.getMessage());
+            // DEBUG, not ERROR: the exception is rethrown and every caller reports it, so an ERROR
+            // here counted each failed symbol twice on the jobs page (B-218 pass).
+            log.debug("Error analyzing {}: {}", symbol, e.getMessage());
             throw e;
         }
     }

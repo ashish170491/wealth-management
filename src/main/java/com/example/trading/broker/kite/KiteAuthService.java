@@ -263,11 +263,27 @@ public class KiteAuthService {
                                                                                 response.statusCode(),
                                                                                 body.length() > 500 ? body.substring(0,
                                                                                                 500) : body);
+                                                                // Kite's own message ("Invalid `api_key`.") is
+                                                                // what tells the investor what to fix, so it
+                                                                // travels with the exception to the job record
+                                                                // and the morning briefing (B-218).
+                                                                String said = kiteMessage(body);
                                                                 return Mono.error(
                                                                                 new RuntimeException(
                                                                                                 "Auth flow failed with status "
-                                                                                                                + response.statusCode()));
+                                                                                                                + response.statusCode()
+                                                                                                                + (said == null ? "" : ": " + said)));
                                                         });
                                 });
+        }
+
+        private static final java.util.regex.Pattern KITE_MESSAGE =
+                        java.util.regex.Pattern.compile("\"message\"\\s*:\\s*\"([^\"]{1,200})\"");
+
+        /** The {@code message} field of a Kite error body, or null when the body carries none. */
+        static String kiteMessage(String body) {
+                if (body == null) return null;
+                java.util.regex.Matcher m = KITE_MESSAGE.matcher(body);
+                return m.find() ? m.group(1) : null;
         }
 }

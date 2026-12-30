@@ -146,4 +146,22 @@ class JobRerunPolicyTest {
             JobRunContext.end();
         }
     }
+
+    @Test
+    @DisplayName("B-218: the login job gets a button, and neither a missing session nor the afternoon crunch refuses it")
+    void loginJobIsAlwaysRerunnable() {
+        assertThat(JobRerunPolicy.NOT_RERUNNABLE).doesNotContainKey("TokenManagementService.dailyTokenRefresh");
+        LocalDateTime t1430 = TODAY_1515.withHour(14).withMinute(30);
+        JobRerunPolicy.Decision d = JobRerunPolicy.decide(new JobRerunPolicy.Inputs(
+                "TokenManagementService.dailyTokenRefresh", true, "Kite login", "COMPLETED_WITH_ERRORS",
+                TODAY_1515.withHour(9).withMinute(45), false, null, t1430, true, false));
+        assertThat(d.offered()).isTrue();
+        assertThat(d.allowedNow()).isTrue();
+
+        // An ordinary Kite job at the same moment is still refused on both counts.
+        JobRerunPolicy.Decision other = JobRerunPolicy.decide(new JobRerunPolicy.Inputs(
+                "HoldingsScheduler.refreshHoldingsPrices", true, "Kite", "COMPLETED_WITH_ERRORS",
+                TODAY_1515.withHour(12), false, null, t1430, true, false));
+        assertThat(other.allowedNow()).isFalse();
+    }
 }

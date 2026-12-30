@@ -43,6 +43,7 @@ public class AnalystTargetScheduler {
     private final AnalystTargetOutcomeService outcomeService;
     private final AnalystTargetConfig config;
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     @Scheduled(cron = "0 20 13 * * MON-FRI", zone = "Asia/Kolkata")
     public void captureAndMeasure() {
@@ -81,6 +82,13 @@ public class AnalystTargetScheduler {
             log.error("Analyst target capture failed: {}", e.toString(), e);
         }
 
+        // B-218: measuring needs the broker; the two captures above do not. With no session the
+        // measurement waits for the next run (open targets stay open) and says why once.
+        String noSession = tokenManagementService.sessionProblem();
+        if (noSession != null) {
+            log.warn("Analyst target measurement skipped: {}", noSession);
+            return;
+        }
         try {
             AnalystTargetOutcomeService.MeasurementResult measured =
                     outcomeService.measureOpenTargets(this::shouldStop);

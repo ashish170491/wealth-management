@@ -48,7 +48,7 @@ public final class JobLabels {
             e("InsiderCaptureScheduler.captureDaily", "Insider disclosure capture", "NSE"),
             e("TargetHitAlertService.scheduledScan", "Target-hit scan + email", "Kite, email"),
             e("RecommendationOutcomeScheduler.updateOutcomesScheduled", "Pick outcome measurement", "Kite"),
-            e("RecommendationAccuracyReportService.sendWeeklyReport", "Weekly accuracy email", "DB, email"),
+            e("RecommendationAccuracyReportService.sendWeeklyReport", "Weekly accuracy email", "DB, Kite, email"),
             e("TaxLotAutoCaptureScheduler.captureTodayTrades", "Tax-lot capture of today's trades", "Kite"),
             e("DataCleanupScheduler.performDailyCleanup", "Data retention cleanup", "DB"));
 

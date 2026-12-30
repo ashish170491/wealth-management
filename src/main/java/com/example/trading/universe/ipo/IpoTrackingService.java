@@ -59,6 +59,7 @@ public class IpoTrackingService {
     private final IpoIssueRepository repository;
     private final UniverseConfig config;
     private final ObjectMapper objectMapper;
+    private final com.example.trading.broker.kite.TokenManagementService tokens;
 
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private static final DateTimeFormatter CANDLE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -95,6 +96,13 @@ public class IpoTrackingService {
      *             returns, so a run begun late never pushes into a protected window (Gotcha 97)
      */
     public CaptureResult capture(BooleanSupplier stop) {
+        // B-218: the NSE half of this capture needs no broker. With no Kite session the price
+        // and candle helpers below answer "not measured" without calling Kite, and this says why
+        // once rather than an error per listing.
+        String noSession = tokens.sessionProblem();
+        if (noSession != null) {
+            log.warn("IPO capture: prices not refreshed this run. {}", noSession);
+        }
         LocalDateTime now = LocalDateTime.now(IST);
         LocalDate today = now.toLocalDate();
 
@@ -609,6 +617,7 @@ public class IpoTrackingService {
     // ------------------------------------------------------------------ helpers
 
     private Double quietPrice(String symbol) {
+        if (!tokens.hasValidToken()) return null;   // B-218: no session, no call
         try {
             Double p = marketData.getCurrentPrice(symbol);
             return p == null || p <= 0 ? null : p;   // 0.0 is "no price", never a quote (Gotcha 22)
@@ -618,6 +627,7 @@ public class IpoTrackingService {
     }
 
     private List<Map<String, Object>> candles(String symbol, LocalDate from, LocalDate to) {
+        if (!tokens.hasValidToken()) return null;   // B-218: no session, no call (same as a failed fetch)
         try {
             return marketData.getRecentCandles(symbol, "day",
                     from.atTime(9, 15).format(CANDLE_FMT), to.atTime(15, 30).format(CANDLE_FMT));

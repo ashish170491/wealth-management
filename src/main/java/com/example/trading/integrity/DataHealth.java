@@ -652,6 +652,38 @@ public final class DataHealth {
                 figure);
     }
 
+    /**
+     * Whether the app can reach the broker (B-218). Every price, candle, holding and screening
+     * score comes through one Kite login, so a failed login stops most of the app at once. From 28
+     * to 30 Dec 2026 Kite refused the app's API key and the only sign was a list of stale tables:
+     * the cause was in a log line nobody reads. This check names it.
+     *
+     * @param sessionLive  a usable token is held now
+     * @param failureLine  the last login's failure with Kite's reason, null when the last login
+     *                     worked or none has run
+     */
+    public static Finding brokerSession(boolean sessionLive, String failureLine) {
+        String check = "feed";
+        String subject = "Kite login";
+        if (sessionLive) {
+            return new Finding(check, subject, Severity.OK, "Logged in",
+                    "The app holds a working Kite session, so prices, holdings and screening can update.",
+                    "session live");
+        }
+        if (failureLine != null) {
+            return new Finding(check, subject, Severity.PROBLEM, "The app cannot log in to Kite",
+                    "Every job that needs prices or your holdings skips until a login works, and "
+                    + "says so on the Jobs page. The reason below is Kite's own; an API-key error "
+                    + "usually means the Kite Connect app's subscription has lapsed. Each such job "
+                    + "tries to log in again when it runs, so fixing the cause needs no restart.",
+                    failureLine);
+        }
+        return new Finding(check, subject, Severity.WATCH, "No Kite session at the moment",
+                "No login has failed, but none is holding a session either. Outside market hours "
+                + "this is normal: Kite ends every session at 06:00 and the app logs in when it starts.",
+                "no session");
+    }
+
     /** From this month on, the coming year's holiday list is expected to be in the file. */
     static final int HOLIDAY_LIST_DUE_MONTH = 11;
 

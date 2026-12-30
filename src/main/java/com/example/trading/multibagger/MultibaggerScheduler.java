@@ -46,20 +46,19 @@ public class MultibaggerScheduler {
             JobRunContext.skip("Switched off in config (trading.multibagger.enabled is false)");
             return;
         }
-        // Saturday has no token safety net: TokenManagementService's recovery cron is
-        // MON-FRI, so the only login attempt is the fire-and-forget one at app startup
-        // (07:50). If its 3 retries all failed, every Kite call below returns TokenException
+        // Saturday has no token recovery cron (TokenManagementService's is MON-FRI). Since B-218
+        // sessionProblem() also attempts a login itself, so a failed 07:50 startup login gets one
+        // more try here. If that fails too, every Kite call below would return TokenException
         // and we would persist a full screening run of garbage that looks completed.
         // A missing weekly run is recoverable; a fabricated one silently poisons the
         // score history and the accuracy tracker (B-026 lesson).
-        if (!tokenManagementService.hasValidToken()) {
-            log.error("Multibagger Scheduler: ABORTING weekly screening — no valid broker token. "
-                    + "The 07:50 startup login must have failed and Saturday has no refresh cron. "
-                    + "Re-run manually via POST /api/multibagger/screen once a token is available.");
+        String noSession = tokenManagementService.sessionProblem();
+        if (noSession != null) {
+            log.error("Multibagger Scheduler: ABORTING weekly screening: {} "
+                    + "Re-run manually via POST /api/multibagger/screen once a token is available.", noSession);
             // Without this the jobs page reads the return as a two-millisecond success (B-032,
             // verified by MultibaggerSchedulerTokenGuardTest; SPEC §56.3).
-            JobRunContext.skip("No valid broker token: the 07:50 startup login failed and Saturday "
-                    + "has no token refresh, so the weekly screening was not run");
+            JobRunContext.skip("No valid broker token, so the weekly screening was not run. " + noSession);
             return;
         }
         java.time.Instant runStart = java.time.Instant.now();
@@ -124,6 +123,9 @@ public class MultibaggerScheduler {
             JobRunContext.skip("Switched off in config (trading.multibagger.enabled is false)");
             return;
         }
+        // B-218: a screening with no broker session has no prices to score, so it skips and names
+        // the login failure rather than logging an error per stock.
+        if (JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return;
 
         runDailyNow();
     }

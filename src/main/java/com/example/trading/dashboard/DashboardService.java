@@ -148,6 +148,7 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
     /** B-052: the discovery page's expansion-funnel stamp and its under-radar floors. */
     private final com.example.trading.universe.DynamicUniverseRepository dynamicUniverseRepository;
     private final com.example.trading.multibagger.MultibaggerConfig multibaggerConfig;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /**
      * How far back a screening row may be and still count as a business check on a holding. One
@@ -298,6 +299,11 @@ public class DashboardService implements com.example.trading.integrity.DataHealt
                     zero(c.getMeasured()), zero(c.getAttempted()), zero(c.getNotApplicable()),
                     c.getCoveragePercent(), c.getStdDev(), c.getCollapsed(), c.getScreeningDate()));
         }
+
+        // 2a'. Can the app reach the broker at all? A failed Kite login stops most of the tables
+        //      above at once, and they say only that they are late - not why (B-218).
+        findings.add(DataHealth.brokerSession(tokenManagementService.hasValidToken(),
+                tokenManagementService.lastLoginFailureLine()));
 
         // 2b. Is the insider feed still delivering at all? Coverage alone cannot answer this:
         //     a dead feed and a scoring bug both read 0%, and for four months the wrong one of

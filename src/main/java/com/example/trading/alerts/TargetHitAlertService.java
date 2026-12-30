@@ -55,6 +55,7 @@ public class TargetHitAlertService {
     private final EmailTemplateService templateService;
     private final MarketHoursService marketHoursService;
     private final DiscoveryConfig discoveryConfig;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /** One target row in the email. */
     public record TargetHit(String source, String symbol, double targetPrice,
@@ -63,6 +64,7 @@ public class TargetHitAlertService {
     @Scheduled(cron = "0 5 15 * * MON-FRI", zone = "Asia/Kolkata")
     public void scheduledScan() {
         if (!marketHoursService.isMarketOpen()) return; // SPEC §3.4: market-hours only.
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
         runNow();
     }
 
