@@ -55,7 +55,7 @@ class MultibaggerSchedulerTokenGuardTest {
     @Test
     @DisplayName("No token inside the Saturday window: nothing is screened, nothing retires, and the run says why")
     void noTokenAbortsAndNamesTheReason() {
-        when(tokens.hasValidToken()).thenReturn(false);
+        when(tokens.sessionProblem()).thenReturn("No Kite session: the last login, at 26 Dec 07:52, failed (Invalid `api_key`.).");
 
         scheduler.weeklyFullScreening();
 
@@ -72,7 +72,7 @@ class MultibaggerSchedulerTokenGuardTest {
     @Test
     @DisplayName("With a token the screening and the retirement pass both run, and nothing is skipped")
     void validTokenRunsScreeningAndRetirement() {
-        when(tokens.hasValidToken()).thenReturn(true);
+        when(tokens.sessionProblem()).thenReturn(null);   // a session is live
         MultibaggerScore s = MultibaggerScore.builder().symbol("NSE:ABC").compositeScore(70).build();
         when(screener.getLatestScores()).thenReturn(List.of(s));
         // In observation mode a promoted symbol is not in the run, so it is re-scored here.

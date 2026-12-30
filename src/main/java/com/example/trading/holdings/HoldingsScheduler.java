@@ -21,6 +21,7 @@ public class HoldingsScheduler {
     private final MarketHoursService marketHoursService;
     private final com.example.trading.portfolio.core.CoreClassificationService coreClassificationService;
     private final com.example.trading.portfolio.core.CoreOverlayService coreOverlayService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     @Value("${holdings.scheduler.enabled:true}")
     private boolean schedulerEnabled;
@@ -38,6 +39,7 @@ public class HoldingsScheduler {
         if (!marketHoursService.isMarketOpen()) {
             return; // SPEC §3.4: market-hours only.
         }
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
 
         runSyncNow();
     }
@@ -68,6 +70,7 @@ public class HoldingsScheduler {
         if (!marketHoursService.isMarketOpen()) {
             return; // SPEC §3.4: market-hours only.
         }
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
 
         runAnalysisNow();
     }
@@ -115,6 +118,7 @@ public class HoldingsScheduler {
         if (!marketHoursService.isMarketOpen()) {
             return; // SPEC §3.4: market-hours only.
         }
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
 
         runReportNow();
     }
@@ -164,6 +168,7 @@ public class HoldingsScheduler {
         if (!marketHoursService.isMarketOpen()) {
             return; // SPEC §3.4: market-hours only.
         }
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
 
         runPriceRefreshNow();
     }

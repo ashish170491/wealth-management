@@ -38,10 +38,6 @@ public final class JobRerunPolicy {
      * an entry here nor a {@link JobRerun} method.
      */
     public static final Map<String, String> NOT_RERUNNABLE = Map.of(
-            "TokenManagementService.dailyTokenRefresh",
-            "No button: the login is also retried automatically the moment Kite rejects a call "
-                    + "(B-171) and on every app start, and it runs in the background, so a button "
-                    + "could only report that it had asked, not whether the login worked.",
             "MultibaggerScheduler.weeklyFullScreening",
             "No button: this runs only inside the Saturday window (SPEC §3.4, Gotcha 28) and takes "
                     + "over half an hour with the universe sweep. The weekday 14:00 screening "
@@ -115,7 +111,9 @@ public final class JobRerunPolicy {
             return "Another re-run (" + in.rerunInProgress() + ") is still going. Re-runs go one at "
                     + "a time so two cannot share the broker's rate limit.";
         }
-        boolean kite = touchesKite(in.touches());
+        // The login is a handful of requests and is what every other broker job waits on, so
+        // neither the afternoon crunch nor a missing session may refuse it (B-218).
+        boolean kite = touchesKite(in.touches()) && !isKiteLogin(in.touches());
         boolean nse = touchesNse(in.touches());
         LocalTime t = in.now().toLocalTime();
         if (in.marketOpen() && (kite || nse) && !t.isBefore(AFTERNOON_CRUNCH_START)) {
@@ -136,6 +134,10 @@ public final class JobRerunPolicy {
 
     static boolean touchesKite(String touches) {
         return contains(touches, "kite");
+    }
+
+    static boolean isKiteLogin(String touches) {
+        return touches != null && touches.toLowerCase(Locale.ROOT).contains("kite login");
     }
 
     static boolean touchesNse(String touches) {

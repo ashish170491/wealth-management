@@ -21,6 +21,7 @@ public class QuantitativeDiscoveryScheduler {
     private final QuantitativeDiscoveryReportService reportService;
 
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /**
      * Run quantitative discovery scan at 10:00 AM IST.
@@ -29,6 +30,7 @@ public class QuantitativeDiscoveryScheduler {
     @Scheduled(cron = "0 0 10 * * MON-FRI", zone = "Asia/Kolkata")
     public void dailyDiscoveryScan() {
         if (!marketHoursService.isMarketOpen()) return; // SPEC §3.4: market-hours only.
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
         runNow();
     }
 

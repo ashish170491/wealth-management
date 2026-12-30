@@ -199,7 +199,8 @@ class DiscoveryShadowModeTest {
         when(holdings.findActive()).thenReturn(List.of());
         return new TargetHitAlertService(recs, holdings, mock(TargetHitEventRepository.class),
                 mock(MarketDataService.class), mock(EmailNotificationService.class),
-                mock(EmailTemplateService.class), mock(MarketHoursService.class), config);
+                mock(EmailTemplateService.class), mock(MarketHoursService.class), config,
+                mock(com.example.trading.broker.kite.TokenManagementService.class));
     }
 
     private static final class Fixture {

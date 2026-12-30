@@ -36,6 +36,9 @@ import java.util.Locale;
 @Component
 public class AmfiNavClient {
 
+    /** The wait before the one retry of a failed NAV download (B-220). */
+    static final Duration RETRY_WAIT = Duration.ofSeconds(60);
+
     private final MutualFundConfig config;
     private final WebClient webClient;
 
@@ -76,15 +79,31 @@ public class AmfiNavClient {
     public String fetchNavAll() {
         String url = config.getNavAllUrl();
         log.info("Fetching AMFI NAV file from {}", url);
-        String body;
-        try {
-            body = webClient.get()
-                    .uri(url)
-                    .retrieve()
-                    .bodyToMono(String.class)
-                    .block(Duration.ofSeconds(config.getTimeoutSeconds()));
-        } catch (Exception e) {
-            throw new AmfiFetchException("AMFI NAV fetch failed: " + e.getMessage(), e);
+        String body = null;
+        // One retry, a minute on, for a transport failure only (B-220): on 23 Dec 2026 a single
+        // 90 s timeout cost the day's NAVs, the job runs once a day, and nothing else retried it.
+        // An empty or malformed body is not retried below - a second request would not change it.
+        for (int attempt = 1; ; attempt++) {
+            try {
+                body = webClient.get()
+                        .uri(url)
+                        .retrieve()
+                        .bodyToMono(String.class)
+                        .block(Duration.ofSeconds(config.getTimeoutSeconds()));
+                break;
+            } catch (Exception e) {
+                if (attempt >= 2) {
+                    throw new AmfiFetchException("AMFI NAV fetch failed after 2 attempts: " + e.getMessage(), e);
+                }
+                log.warn("AMFI NAV fetch failed ({}). Trying once more in {} s.", e.getMessage(),
+                        RETRY_WAIT.toSeconds());
+                try {
+                    Thread.sleep(RETRY_WAIT.toMillis());
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new AmfiFetchException("AMFI NAV fetch failed: " + e.getMessage(), e);
+                }
+            }
         }
 
         if (body == null || body.isBlank()) {

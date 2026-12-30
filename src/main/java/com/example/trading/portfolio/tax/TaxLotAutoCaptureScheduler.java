@@ -41,6 +41,7 @@ public class TaxLotAutoCaptureScheduler {
     private final BrokerClient brokerClient;
     private final TaxLotService taxLotService;
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /**
      * Capture today's executed trades into the tax-lot ledger. 15:28 IST MON-FRI.
@@ -51,6 +52,9 @@ public class TaxLotAutoCaptureScheduler {
             log.info("TaxLot auto-capture: market closed — skipping");
             return;
         }
+        // B-218. Kite's /trades is today-only, so a skipped day is lost here either way; the
+        // skip line says so, and the tradebook CSV import is how that day is recovered.
+        if (com.example.trading.jobs.JobRunContext.skipWhen(noSessionLine())) return;
         runCapture();
     }
 
@@ -154,5 +158,11 @@ public class TaxLotAutoCaptureScheduler {
                 return LocalDate.now();
             }
         }
+    }
+
+    private String noSessionLine() {
+        String problem = tokenManagementService.sessionProblem();
+        return problem == null ? null : problem + " Today's trades are not captured; import the "
+                + "Zerodha tradebook CSV (POST /api/portfolio/tax-lots/import-zerodha-csv) to add them.";
     }
 }

@@ -26,6 +26,7 @@ public class WatchlistScheduler {
     private final WatchlistTrackingService trackingService;
     private final WatchlistConfig watchlistConfig;
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /** The 15:00 fire of the 11/13/15 cron is the one that writes the daily snapshot. */
     private static final int SNAPSHOT_HOUR = 15;
@@ -48,6 +49,7 @@ public class WatchlistScheduler {
             JobRunContext.skip("A weekend");
             return;
         }
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
 
         runNow();
     }

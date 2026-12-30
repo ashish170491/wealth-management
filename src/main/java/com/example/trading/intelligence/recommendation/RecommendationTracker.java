@@ -32,6 +32,7 @@ public class RecommendationTracker {
     private final RecommendationDimensionRepository dimensionRepository;
     private final MarketDataService marketDataService;
     private final com.example.trading.learning.ScoringVersionRegistry scoringVersionRegistry;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     /**
      * Record a pick. Upserts on (symbol, source, issuedDate) so same-day
@@ -184,6 +185,10 @@ public class RecommendationTracker {
     }
 
     private Double fetchNiftyPriceQuietly() {
+        // B-218: "quietly" was not quiet - with no broker session every call logged a Kite error,
+        // 14 of them in one macro read. No session means no level; the row records none, which
+        // is how a missing Nifty level is already stored.
+        if (!tokenManagementService.hasValidToken()) return null;
         try {
             Double p = marketDataService.getCurrentPrice(NIFTY_SYMBOL);
             return (p != null && p > 0) ? p : null;

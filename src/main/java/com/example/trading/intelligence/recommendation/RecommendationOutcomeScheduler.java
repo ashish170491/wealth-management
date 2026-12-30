@@ -47,10 +47,12 @@ public class RecommendationOutcomeScheduler {
     private final RecommendationOutcomeRepository outcomeRepository;
     private final MarketDataService marketDataService;
     private final MarketHoursService marketHoursService;
+    private final com.example.trading.broker.kite.TokenManagementService tokenManagementService;
 
     @Scheduled(cron = "0 22 15 * * MON-FRI", zone = "Asia/Kolkata")
     public void updateOutcomesScheduled() {
         if (!marketHoursService.isMarketOpen()) return; // SPEC §3.4: market-hours only.
+        if (com.example.trading.jobs.JobRunContext.skipWhen(tokenManagementService.sessionProblem())) return; // B-218: no Kite session.
         updateOutcomes();
     }
 

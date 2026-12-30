@@ -66,7 +66,13 @@ public final class OutageNotice {
                 coverage.put(f.subject(), f);
             } else if (("freshness".equals(f.check()) || "feed".equals(f.check()))
                     && f.severity() == DataHealth.Severity.PROBLEM) {
-                sources.add(f.subject() + ": " + f.figure());
+                // A failed Kite login is the cause of most of the other stale sources (B-218), so
+                // it leads the list rather than sitting among its own symptoms.
+                if ("Kite login".equals(f.subject())) {
+                    sources.add(0, f.subject() + ": " + f.figure());
+                } else {
+                    sources.add(f.subject() + ": " + f.figure());
+                }
             }
         }
 

@@ -68,6 +68,16 @@ public final class JobRunContext {
         }
     }
 
+    /**
+     * Skips the run when {@code reason} is not null, and says whether it did. Written for the
+     * broker-session guard (B-218): {@code if (JobRunContext.skipWhen(tokens.sessionProblem())) return;}
+     */
+    public static boolean skipWhen(String reason) {
+        if (reason == null) return false;
+        skip(reason);
+        return true;
+    }
+
     /** Records the market-window guard's answer. Only the first check of a run is kept. */
     public static void noteWindowCheck(boolean open) {
         ActiveRun run = CURRENT.get();
